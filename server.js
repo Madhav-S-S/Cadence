@@ -187,14 +187,19 @@ app.post('/api/data', async (req, res) => {
   }
   try {
     const drive = await getDriveClient(req);
-    const fileId = await findOrCreateDataFile(drive, getDriveOwnerKey(req));
-    await drive.files.update({
-      fileId: fileId,
-      media: {
-        mimeType: 'application/json',
-        body: JSON.stringify(req.body.data, null, 2)
-      }
-    });
+    const ownerKey = getDriveOwnerKey(req);
+    let fileId = await findOrCreateDataFile(drive, ownerKey);
+    const media = { mimeType: 'application/json', body: JSON.stringify(req.body.data) };
+    try {
+      await drive.files.update({ fileId: fileId, media: media });
+    } catch (updateError) {
+      const status = updateError && (updateError.code || (updateError.response && updateError.response.status));
+      // Recover if the cached file was deleted from Drive outside Cadence.
+      if (status !== 404 && status !== 410) throw updateError;
+      driveFileIdCache.delete(ownerKey);
+      fileId = await findOrCreateDataFile(drive, ownerKey);
+      await drive.files.update({ fileId: fileId, media: media });
+    }
     res.json({ ok: true, syncedAt: new Date().toISOString() });
   } catch (error) {
     console.error('Drive write error:', error);
