@@ -31,50 +31,34 @@ function getOAuthClient() {
 }
 
 const DEFAULT_DATA = {
-  schemaVersion: 2,
+  schemaVersion: 4,
+  workouts: [
+    {
+      id: 'w-1',
+      name: 'Upper Body Power',
+      description: 'Upper-body strength session',
+      exercises: [
+        { id: 'e-1', name: 'Push-Ups (Weighted / Deficit)', exerciseKey: 'push-ups-weighted-deficit', sets: [{ id: 's-1', reps: 12 }, { id: 's-2', reps: 12 }, { id: 's-3', reps: 10 }] },
+        { id: 'e-2', name: 'Dumbbell Rows', exerciseKey: 'dumbbell-rows', sets: [{ id: 's-4', reps: 10 }, { id: 's-5', reps: 10 }, { id: 's-6', reps: 10 }] }
+      ]
+    },
+    {
+      id: 'w-2',
+      name: 'Lower & Core',
+      description: 'Lower body and core session',
+      exercises: [
+        { id: 'e-3', name: 'Bulgarian Split Squats', exerciseKey: 'bulgarian-split-squats', sets: [{ id: 's-7', reps: 10 }, { id: 's-8', reps: 10 }, { id: 's-9', reps: 10 }] }
+      ]
+    }
+  ],
+  exerciseProfiles: {},
   routines: [{
     id: 'r-1',
     name: 'Upper / Lower Split',
+    startDate: new Date().toISOString().slice(0, 10),
     days: [
-      {
-        id: 'day-1',
-        name: 'Day 1',
-        workouts: [{
-          id: 'w-1',
-          name: 'Upper Body Power',
-          exercises: [
-            {
-              id: 'e-1',
-              name: 'Push-Ups (Weighted / Deficit)',
-              successStreak: 0,
-              rules: { successThreshold: 3, incSets: 0, incReps: 2, decSets: 1, decReps: 2 },
-              sets: [{ id: 's-1', reps: 12 }, { id: 's-2', reps: 12 }, { id: 's-3', reps: 10 }]
-            },
-            {
-              id: 'e-2',
-              name: 'Dumbbell Rows',
-              successStreak: 0,
-              rules: { successThreshold: 2, incSets: 1, incReps: 0, decSets: 0, decReps: 2 },
-              sets: [{ id: 's-4', reps: 10 }, { id: 's-5', reps: 10 }, { id: 's-6', reps: 10 }]
-            }
-          ]
-        }]
-      },
-      {
-        id: 'day-2',
-        name: 'Day 2',
-        workouts: [{
-          id: 'w-2',
-          name: 'Lower & Core',
-          exercises: [{
-            id: 'e-3',
-            name: 'Bulgarian Split Squats',
-            successStreak: 0,
-            rules: { successThreshold: 3, incSets: 0, incReps: 2, decSets: 1, decReps: 1 },
-            sets: [{ id: 's-7', reps: 10 }, { id: 's-8', reps: 10 }, { id: 's-9', reps: 10 }]
-          }]
-        }]
-      }
+      { id: 'day-1', name: 'Day 1', workouts: ['w-1'] },
+      { id: 'day-2', name: 'Day 2', workouts: ['w-2'] }
     ]
   }],
   activeRoutineId: 'r-1',
