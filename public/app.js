@@ -480,6 +480,8 @@ async function saveWorkoutDraft(event) {
   workoutDraft.name = workoutDraft.name.trim();
   if (!workoutDraft.name) { showToast('Give this workout a name first.', 'error'); return; }
   if (!workoutDraft.exercises.length) { showToast('Add at least one exercise to this workout.', 'error'); return; }
+  const emptyExercise = workoutDraft.exercises.find((exercise) => !Array.isArray(exercise.sets) || !exercise.sets.length);
+  if (emptyExercise) { showToast('Add at least one set to "' + (emptyExercise.name || 'each exercise') + '" before saving.', 'error'); return; }
   workoutDraft.exercises.forEach((exercise) => {
     exercise.name = exercise.name.trim() || 'Exercise';
     exercise.exerciseKey = normalizeExerciseKey(exercise.name);
