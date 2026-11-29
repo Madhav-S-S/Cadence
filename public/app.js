@@ -170,7 +170,7 @@ function getDayForDate(routine, iso) {
   return routine.days[index];
 }
 function getDayIndex(routine, day) {
-  return routine ? routine.days.findIndex((item) => item.id === day.id) : -1;
+  return routine && day ? routine.days.findIndex((item) => item.id === day.id) : -1;
 }
 function getRoutineLog(iso, routineId) {
   const dateLog = appData.logs[iso];
@@ -403,7 +403,7 @@ function renderRoutine() {
     (routineEditing
       ? '<input class="profile-name-input" type="text" data-edit-name="routine" value="' + escapeHtml(routine.name) + '" aria-label="Routine name">'
       : '<h2>' + escapeHtml(routine.name) + '</h2>') +
-    '<p class="muted">' + routine.days.length + ' days in rotation <span class="dot-sep">·</span> Started ' + escapeHtml(displayDate(startDate)) + '</p></div>' +
+    '<p class="muted">' + routine.days.length + ' days in rotation <span class="dot-sep">·</span> Cycle starts ' + escapeHtml(displayDate(startDate)) + '</p></div>' +
     '<div class="routine-profile-side"><span class="default-label">' + (localStorage.getItem('cadence.defaultRoutineId') === routine.id ? '★ Default routine' : 'Routine profile') + '</span>' +
     (routineEditing
       ? '<label class="start-date-edit">Cycle starts<input type="date" data-edit-start value="' + escapeHtml(startDate) + '"></label>'
