@@ -20,14 +20,20 @@ URL="http://localhost:3005"
 if curl -fsS "$URL/healthz" >/dev/null 2>&1; then
   echo "Cadence is already running."
 else
-  (npm start > cadence-server.log 2>&1 & echo $! > .cadence.pid)
+  (nohup npm start > cadence-server.log 2>&1 & echo $! > .cadence.pid)
+  READY=0
   for _ in $(seq 1 25); do
-    if curl -fsS "$URL/healthz" >/dev/null 2>&1; then break; fi
+    if curl -fsS "$URL/healthz" >/dev/null 2>&1; then READY=1; break; fi
     sleep 1
   done
+  if [ "$READY" -ne 1 ]; then
+    echo "Cadence did not start. Check cadence-server.log and your .env file."
+    exit 1
+  fi
 fi
 
-if command -v xdg-open >/dev/null 2>&1; then xdg-open "$URL" >/dev/null 2>&1 &
+if command -v termux-open-url >/dev/null 2>&1; then termux-open-url "$URL"
+elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$URL" >/dev/null 2>&1 &
 elif command -v open >/dev/null 2>&1; then open "$URL"
 else echo "Open $URL in your browser."
 fi
