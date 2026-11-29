@@ -1,7 +1,7 @@
 {
   "name": "cadence",
-  "version": "1.0.0",
-  "description": "Hierarchical workout manager with Google Drive sync and auto-progression rules",
+  "version": "2.0.0",
+  "description": "Routine profiles, calendar-led workout planning, progression, and Google Drive sync",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
