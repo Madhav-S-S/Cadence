@@ -576,6 +576,10 @@ function switchRoutine(nextId) {
 }
 
 function addNewRoutine() {
+  if (routineEditing) {
+    if (!confirm('Discard the unsaved edits to the current routine before creating another profile?')) return;
+    cancelEdit();
+  }
   const name = prompt('Name this routine profile:', 'My routine');
   if (!name || !name.trim()) return;
   const routine = { id: uid('routine'), name: name.trim(), startDate: toIsoDate(new Date()), days: [{ id: uid('day'), name: 'Day 1', workouts: [] }] };
