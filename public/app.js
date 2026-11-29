@@ -285,7 +285,7 @@ function renderDashboard() {
   const percent = counts.total ? Math.round((counts.done / counts.total) * 100) : 0;
   const dayIndex = getDayIndex(routine, day) + 1;
   const workoutCards = day && day.workouts.length
-    ? day.workouts.map((workout) => workoutCard(workout, today, true)).join('')
+    ? day.workouts.map((workout) => workoutCard(workout, today, true, routine.id)).join('')
     : '<div class="empty-day"><span class="rest-symbol">↗</span><div><strong>Open day</strong><p>No workouts are assigned to this day. Enjoy the recovery or add a workout in Routines.</p></div></div>';
 
   container.innerHTML =
@@ -300,8 +300,9 @@ function renderDashboard() {
     '<div class="workout-grid">' + workoutCards + '</div>';
 }
 
-function workoutCard(workout, iso, canLog) {
-  const log = getWorkoutLog(iso, routineId || selectedRoutineId, workout.id);
+function workoutCard(workout, iso, canLog, routineId) {
+  const activeRoutineId = routineId || selectedRoutineId;
+  const log = activeRoutineId ? getWorkoutLog(iso, activeRoutineId, workout.id) : null;
   const count = workout.exercises.length;
   const sets = workout.exercises.reduce((sum, exercise) => sum + exercise.sets.length, 0);
   const exerciseList = workout.exercises.slice(0, 4).map((exercise) =>
@@ -310,7 +311,7 @@ function workoutCard(workout, iso, canLog) {
   const more = count > 4 ? '<span class="exercise-more">+' + (count - 4) + ' more</span>' : '';
   const state = log ? (log.status === 'partial' ? '<span class="status-pill partial">Partial</span>' : '<span class="status-pill complete">Completed</span>') : '<span class="status-pill pending">Not logged</span>';
   const action = canLog
-    ? '<button class="btn ' + (log ? 'btn-subtle' : 'btn-primary') + ' btn-block" data-log-workout="' + escapeHtml(workout.id) + '" data-log-date="' + escapeHtml(iso) + '">' + (log ? 'View / update log' : 'Log workout') + '</button>'
+    ? '<button class="btn ' + (log ? 'btn-subtle' : 'btn-primary') + ' btn-block" data-log-workout="' + escapeHtml(workout.id) + '" data-log-routine="' + escapeHtml(activeRoutineId || '') + '" data-log-date="' + escapeHtml(iso) + '">' + (log ? 'View / update log' : 'Log workout') + '</button>'
     : '';
   return '<article class="workout-card panel"><div class="workout-card-top"><span class="workout-index">SESSION</span>' + state + '</div><h3>' + escapeHtml(workout.name) + '</h3><p class="muted">' + count + ' exercises <span class="dot-sep">·</span> ' + sets + ' total sets</p><div class="exercise-preview-list">' + (exerciseList || '<span class="muted">No exercises added yet</span>') + more + '</div>' + action + '</article>';
 }
@@ -363,7 +364,7 @@ function renderCalendarDetail() {
   }
   const index = getDayIndex(routine, day) + 1;
   const counts = countCompleted(selectedCalendarISO, day, routine);
-  const cards = day.workouts.map((workout) => workoutCard(workout, selectedCalendarISO, true)).join('');
+  const cards = day.workouts.map((workout) => workoutCard(workout, selectedCalendarISO, true, routine.id)).join('');
   host.innerHTML =
     '<p class="eyebrow">' + (selectedCalendarISO === toIsoDate(new Date()) ? 'TODAY' : 'SELECTED DATE') + '</p>' +
     '<h2>' + escapeHtml(displayDate(selectedCalendarISO, { weekday: 'long', day: 'numeric', month: 'long' })) + '</h2>' +
@@ -696,8 +697,8 @@ function applyProgressionRules(workout, statuses) {
   return changes;
 }
 
-function openWorkoutLog(workoutId, iso) {
-  const routine = getRoutine();
+function openWorkoutLog(workoutId, iso, routineId) {
+  const routine = appData.routines.find((item) => item.id === (routineId || selectedRoutineId)) || getRoutine();
   const workout = findWorkout(routine, workoutId);
   const day = getDayForDate(routine, iso);
   if (!routine || !workout) return;
@@ -807,7 +808,7 @@ document.addEventListener('click', (event) => {
   const tabAction = event.target.closest('[data-go-routines]');
   if (tabAction) { showView('routines'); return; }
   const logButton = event.target.closest('[data-log-workout]');
-  if (logButton) { openWorkoutLog(logButton.dataset.logWorkout, logButton.dataset.logDate); return; }
+  if (logButton) { openWorkoutLog(logButton.dataset.logWorkout, logButton.dataset.logDate, logButton.dataset.logRoutine); return; }
   const calendarButton = event.target.closest('[data-calendar-date]');
   if (calendarButton) {
     selectedCalendarISO = calendarButton.dataset.calendarDate;
@@ -853,6 +854,12 @@ document.addEventListener('input', (event) => {
   if (input.hasAttribute('data-edit-start')) {
     const routine = getRoutine();
     if (routine) routine.startDate = input.value;
+  }
+});
+document.addEventListener('change', (event) => {
+  if (event.target && event.target.hasAttribute('data-edit-start')) {
+    const routine = getRoutine();
+    if (routine) routine.startDate = event.target.value;
   }
 });
 $('add-routine-button').addEventListener('click', addNewRoutine);
