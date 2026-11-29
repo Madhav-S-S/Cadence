@@ -664,6 +664,8 @@ function handlePlanAction(button) {
       try { await saveData(); renderAll(); showView('plan'); showToast('Plan deleted.'); }
       catch (_) {
         appData.routines = before; selectedRoutineId = previousSelected; appData.activeRoutineId = previousSelected;
+        if (previousSelected) localStorage.setItem('cadence.defaultRoutineId', previousSelected);
+        else localStorage.removeItem('cadence.defaultRoutineId');
         planEditing = previousEditing; planBackup = previousBackup; renderAll();
       }
     });
