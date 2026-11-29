@@ -470,7 +470,15 @@ function updateExerciseKey(exercise) {
   exercise.exerciseKey = next;
   if (!workoutProfilesDraft[next]) {
     const existingGlobal = appData.exerciseProfiles[next];
-    workoutProfilesDraft[next] = existingGlobal ? clone(existingGlobal) : defaultExerciseProfile(exercise.name);
+    const previousDraft = workoutProfilesDraft[previous];
+    if (existingGlobal) workoutProfilesDraft[next] = clone(existingGlobal);
+    else if (previousDraft) {
+      workoutProfilesDraft[next] = {
+        name: exercise.name.trim() || 'Exercise',
+        rules: clone(previousDraft.rules || defaultRules()),
+        progress: { successStreak: 0, partialStreak: 0, totalFull: 0, totalPartial: 0, lastOutcome: null }
+      };
+    } else workoutProfilesDraft[next] = defaultExerciseProfile(exercise.name);
   }
   if (workoutProfilesDraft[next]) workoutProfilesDraft[next].name = exercise.name.trim() || 'Exercise';
 }
