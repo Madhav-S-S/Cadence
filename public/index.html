@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#10120d">
+  <meta name="theme-color" content="#08080c">
   <title>Cadence — Train in rhythm</title>
   <link rel="icon" type="image/svg+xml" href="/cadence-mark.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -21,7 +21,7 @@
       <h1>Build a practice.<br><em>Keep your cadence.</em></h1>
       <p class="auth-copy">A calm home for your routines, workouts, progression, and training history. Your data stays synced with your Google Drive.</p>
       <a href="/auth/google" class="btn btn-primary auth-login"><span class="google-g">G</span> Continue with Google</a>
-      <p class="auth-footnote">Private routine profiles · Calendar-led training cycle · Drive sync</p>
+      <p class="auth-footnote">Reusable workouts · Calendar-led Plans · Shared progression · Drive sync</p>
     </div>
     <div class="auth-decoration"><div class="orbit orbit-a"></div><div class="orbit orbit-b"></div><div class="orbit-core"><img src="/cadence-mark.svg" alt=""></div><span class="orbit-label label-a">PLAN</span><span class="orbit-label label-b">MOVE</span><span class="orbit-label label-c">GROW</span></div>
   </section>
@@ -32,7 +32,8 @@
       <nav class="main-nav" aria-label="Main navigation">
         <button class="tab-btn active" data-view="dashboard">Dashboard</button>
         <button class="tab-btn" data-view="calendar">Calendar</button>
-        <button class="tab-btn" data-view="routines">Routines</button>
+        <button class="tab-btn" data-view="plan">Plan</button>
+        <button class="tab-btn" data-view="workouts">Workouts</button>
         <button class="tab-btn" data-view="activity">Last activity</button>
       </nav>
       <div class="profile-area">
@@ -50,7 +51,7 @@
 
     <main id="calendar-view" class="view-panel">
       <div class="page-wrap">
-        <div class="page-intro"><div><p class="eyebrow">PLAN MEETS PRACTICE</p><h1>Calendar</h1><p class="muted">The routine advances with the date, not with completion. A skipped day never shifts the sequence.</p></div></div>
+        <div class="page-intro"><div><p class="eyebrow">PLAN MEETS PRACTICE</p><h1>Calendar</h1><p class="muted">Your selected Plan rotates by date. A skipped session never shifts the sequence.</p></div></div>
         <div class="calendar-layout">
           <section class="panel calendar-panel">
             <div class="calendar-heading"><button id="calendar-prev" class="icon-button calendar-nav">‹</button><h2 id="calendar-month-label"></h2><button id="calendar-next" class="icon-button calendar-nav">›</button></div>
@@ -63,12 +64,28 @@
       </div>
     </main>
 
-    <main id="routines-view" class="view-panel">
+    <main id="plan-view" class="view-panel">
       <div class="page-wrap">
-        <div class="page-intro routines-intro"><div><p class="eyebrow">YOUR TRAINING BLUEPRINTS</p><h1>Routines</h1><p class="muted">Treat each routine like a profile. Build the structure, save it, and let the calendar carry it forward.</p></div><button id="add-routine-button" class="btn btn-primary">＋ New routine</button></div>
-        <div class="routine-selector-row"><label for="routine-select">Routine profile</label><select id="routine-select"></select><span class="selector-hint">Your default is remembered in this browser.</span></div>
-        <div class="routine-profile-row"><div id="routine-profile"></div><div id="routine-tools" class="routine-tools"></div></div>
-        <div id="routine-tree" class="routine-tree"></div>
+        <div class="page-intro routines-intro"><div><p class="eyebrow">YOUR TRAINING BLUEPRINTS</p><h1>Plan</h1><p class="muted">Build a repeatable calendar cycle by arranging reusable workouts into Days.</p></div><button id="add-routine-button" class="btn btn-primary">＋ New Plan</button></div>
+        <div class="routine-selector-row"><label for="routine-select">Plan profile</label><select id="routine-select"></select><span class="selector-hint">Your default Plan is remembered in this browser.</span></div>
+        <div class="routine-profile-row"><div id="plan-profile"></div><div id="plan-tools" class="routine-tools"></div></div>
+        <div id="plan-tree" class="routine-tree"></div>
+      </div>
+    </main>
+
+    <main id="workouts-view" class="view-panel">
+      <div class="page-wrap">
+        <div class="page-intro workouts-intro"><div><p class="eyebrow">YOUR REUSABLE LIBRARY</p><h1>Workouts</h1><p class="muted">Create each workout once. Add it to any Day in any Plan, and update its template here.</p></div><button id="add-workout-button" class="btn btn-primary">＋ New workout</button></div>
+        <div class="workouts-layout">
+          <section class="workout-library-column">
+            <div class="library-toolbar"><div><p class="eyebrow">SAVED TEMPLATES</p><h2>Workout library</h2></div><label class="library-search"><span>⌕</span><input id="workout-library-search" type="search" placeholder="Search workouts or exercises"></label></div>
+            <div id="workout-library-list" class="workout-library-list"></div>
+          </section>
+          <section class="workout-editor-column">
+            <div id="workout-editor-empty" class="panel editor-placeholder"><div class="editor-placeholder-icon">✳</div><h2>Build a workout</h2><p>Create a reusable session with exercises, sets, reps, and shared progression rules.</p><button class="btn btn-primary" data-action="workout-new">Create workout</button></div>
+            <div id="workout-editor" class="workout-editor panel hidden"></div>
+          </section>
+        </div>
       </div>
     </main>
 
@@ -90,21 +107,15 @@
     </form>
   </div>
 
-  <div id="rules-modal" class="modal-backdrop hidden">
-    <form id="rules-form" class="modal-card rules-card">
-      <button type="button" id="close-rules-modal" class="modal-close" aria-label="Close">×</button>
-      <p class="eyebrow">AUTO-PROGRESSION</p><h2 id="rules-modal-title">Progression rules</h2>
-      <input type="hidden" id="rules-exercise-id">
-      <div class="rules-grid">
-        <label>Full completions before progression<input type="number" id="rule-threshold" min="1" max="20" required></label>
-        <label>Increase sets by<input type="number" id="rule-inc-sets" min="0" max="10" required></label>
-        <label>Increase reps by<input type="number" id="rule-inc-reps" min="0" max="50" required></label>
-        <label>Reduce sets on partial<input type="number" id="rule-dec-sets" min="0" max="10" required></label>
-        <label>Reduce reps on partial<input type="number" id="rule-dec-reps" min="0" max="50" required></label>
-      </div>
-      <button type="submit" class="btn btn-primary btn-block">Apply rules to draft</button>
+  <div id="app-dialog" class="modal-backdrop hidden" role="presentation">
+    <form id="app-dialog-form" class="modal-card app-dialog-card" role="dialog" aria-modal="true" aria-labelledby="app-dialog-title">
+      <button type="button" id="app-dialog-close" class="modal-close" aria-label="Close">×</button>
+      <p class="eyebrow">CADENCE</p><h2 id="app-dialog-title">Details</h2>
+      <div id="app-dialog-body" class="app-dialog-body"></div>
+      <div class="dialog-actions"><button type="button" id="app-dialog-cancel" class="btn btn-subtle">Cancel</button><button type="submit" id="app-dialog-submit" class="btn btn-primary">Save</button></div>
     </form>
   </div>
+
   <div id="toast" class="toast hidden" role="status"></div>
   <script src="/app.js" defer></script>
 </body>
