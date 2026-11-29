@@ -525,6 +525,9 @@ function cancelEdit() {
   } else {
     appData.routines = appData.routines.filter((item) => item.id !== routine.id);
     selectedRoutineId = appData.routines[0] ? appData.routines[0].id : null;
+    appData.activeRoutineId = selectedRoutineId;
+    if (selectedRoutineId) localStorage.setItem('cadence.defaultRoutineId', selectedRoutineId);
+    else localStorage.removeItem('cadence.defaultRoutineId');
   }
   routineEditing = false;
   routineBackup = null;
@@ -535,6 +538,10 @@ async function saveRoutine() {
   const routine = getRoutine();
   if (!routine) return;
   routine.name = routine.name.trim() || 'Untitled routine';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(routine.startDate || '') || Number.isNaN(fromIso(routine.startDate).getTime())) {
+    showToast('Choose a valid cycle start date before saving.', 'error');
+    return;
+  }
   routine.days.forEach((day, index) => {
     day.name = day.name.trim() || 'Day ' + (index + 1);
     day.workouts.forEach((workout) => {
@@ -577,12 +584,12 @@ function switchRoutine(nextId) {
 }
 
 function addNewRoutine() {
+  const name = prompt('Name this routine profile:', 'My routine');
+  if (!name || !name.trim()) return;
   if (routineEditing) {
     if (!confirm('Discard the unsaved edits to the current routine before creating another profile?')) return;
     cancelEdit();
   }
-  const name = prompt('Name this routine profile:', 'My routine');
-  if (!name || !name.trim()) return;
   const routine = { id: uid('routine'), name: name.trim(), startDate: toIsoDate(new Date()), days: [{ id: uid('day'), name: 'Day 1', workouts: [] }] };
   appData.routines.push(routine);
   selectedRoutineId = routine.id;
