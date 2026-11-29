@@ -278,3 +278,139 @@ button { color: inherit; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }
+
+
+/* Cadence original visual language: dark glass, purple/green ambience, soft blur. */
+:root {
+  --bg: #08080c;
+  --surface: rgba(18, 18, 26, .72);
+  --surface-raised: rgba(28, 28, 40, .82);
+  --surface-soft: rgba(255,255,255,.045);
+  --line: rgba(255,255,255,.09);
+  --line-strong: rgba(255,255,255,.17);
+  --text: #f4f4f6;
+  --muted: #9ca3af;
+  --lime: #a855f7;
+  --lime-ink: #ffffff;
+  --lime-soft: rgba(168,85,247,.15);
+  --green: #22c55e;
+  --orange: #f59e0b;
+  --red: #ef4444;
+}
+body {
+  background:
+    radial-gradient(ellipse 65rem 42rem at 3% -9%, rgba(168,85,247,.18), transparent 68%),
+    radial-gradient(ellipse 58rem 42rem at 100% 100%, rgba(34,197,94,.14), transparent 65%),
+    #08080c;
+}
+.ambient { filter: blur(145px); opacity: .30; }
+.ambient-one { background: #a855f7; opacity: .40; }
+.ambient-two { background: #22c55e; opacity: .27; }
+.panel,
+.topbar,
+.routine-selector-row,
+.auth-card,
+.modal-card,
+.workout-card,
+.tree-workout,
+.calendar-cell,
+.calendar-detail,
+.calendar-panel,
+.activity-row {
+  background: linear-gradient(135deg, rgba(24,22,34,.76), rgba(13,18,20,.70));
+  border-color: rgba(255,255,255,.10);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+  box-shadow: 0 14px 44px rgba(0,0,0,.20), inset 0 1px 0 rgba(255,255,255,.035);
+}
+.topbar {
+  background: rgba(17,17,25,.62);
+  border: 1px solid rgba(255,255,255,.10);
+  border-radius: 16px;
+  padding: .85rem 1rem;
+}
+.main-nav { background: rgba(0,0,0,.34); border: 1px solid rgba(255,255,255,.055); }
+.tab-btn.active {
+  background: linear-gradient(135deg, #a855f7, #7e22ce);
+  color: white;
+  box-shadow: 0 3px 18px rgba(168,85,247,.34);
+}
+.btn-primary {
+  color: #fff;
+  background: linear-gradient(135deg, #a855f7, #7e22ce);
+  box-shadow: 0 5px 22px rgba(168,85,247,.28);
+}
+.btn-primary:hover { background: linear-gradient(135deg, #b66aff, #9333ea); box-shadow: 0 7px 27px rgba(168,85,247,.42); }
+.btn-subtle, .btn-outline {
+  background: rgba(255,255,255,.045);
+  border-color: rgba(255,255,255,.12);
+}
+.btn-subtle:hover, .btn-outline:hover { border-color: rgba(168,85,247,.55); background: rgba(168,85,247,.12); }
+.btn-quiet {
+  color: #86efac;
+  border-color: rgba(34,197,94,.28);
+  background: rgba(34,197,94,.055);
+}
+.btn-quiet:hover { background: rgba(34,197,94,.13); }
+.eyebrow { color: #c084fc; }
+.auth-card {
+  background: linear-gradient(145deg, rgba(29,23,40,.80), rgba(15,20,22,.77));
+  border: 1px solid rgba(255,255,255,.12);
+  border-radius: 24px;
+  padding: clamp(1.5rem,4vw,2.5rem);
+  box-shadow: 0 22px 85px rgba(0,0,0,.35), 0 0 70px rgba(168,85,247,.08);
+}
+.auth-decoration .orbit { border-color: rgba(168,85,247,.35); }
+.auth-decoration .orbit-b { border-color: rgba(34,197,94,.24); }
+.orbit-core {
+  background: linear-gradient(145deg, rgba(64,35,90,.85), rgba(16,30,25,.88));
+  border-color: rgba(168,85,247,.45);
+  box-shadow: 0 0 90px rgba(168,85,247,.18), 0 0 55px rgba(34,197,94,.09);
+}
+.auth-card h1 em { color: #c084fc; }
+.today-hero {
+  background: linear-gradient(118deg, rgba(77,35,108,.60), rgba(20,28,34,.78) 52%, rgba(13,24,22,.74));
+  border-color: rgba(168,85,247,.25);
+  box-shadow: 0 18px 55px rgba(0,0,0,.25), 0 0 60px rgba(168,85,247,.08);
+}
+.today-hero::after { border-color: rgba(168,85,247,.20); box-shadow: 0 0 0 28px rgba(168,85,247,.035), 0 0 0 58px rgba(34,197,94,.025); }
+.tag-lime { color: #d8b4fe; background: rgba(168,85,247,.16); border-color: rgba(168,85,247,.34); }
+.hero-day-number { color: #d8b4fe; }
+.progress-caption strong { color: #86efac; }
+.progress-track span { background: linear-gradient(90deg, #a855f7, #22c55e); }
+.status-pill.complete { color: #86efac; background: rgba(34,197,94,.13); }
+.status-pill.partial { color: #fcd34d; background: rgba(245,158,11,.12); }
+.status-pill.pending { color: #c4b5fd; background: rgba(168,85,247,.10); }
+.day-number, .exercise-ordinal {
+  color: #d8b4fe;
+  background: linear-gradient(145deg, rgba(168,85,247,.19), rgba(34,197,94,.07));
+  border: 1px solid rgba(168,85,247,.18);
+}
+.tree-day.current-day {
+  border-color: rgba(168,85,247,.48);
+  box-shadow: inset 3px 0 0 #a855f7, 0 0 28px rgba(168,85,247,.07);
+}
+.current-tag { color: #86efac; background: rgba(34,197,94,.13); border-color: rgba(34,197,94,.25); }
+.default-label { color: #c084fc; }
+.calendar-cell.is-today { border-color: rgba(34,197,94,.7); }
+.calendar-cell.is-selected { background: rgba(168,85,247,.18); border-color: #a855f7; }
+.calendar-cell.has-complete .calendar-dot { background: #22c55e; }
+.calendar-cell.has-partial .calendar-dot { background: #f59e0b; }
+.calendar-day-summary .tag-lime { color: #d8b4fe; }
+.set-static { background: rgba(255,255,255,.065); }
+.set-edit input { background: rgba(0,0,0,.28); border-color: rgba(255,255,255,.13); }
+.tree-workout-head { background: rgba(168,85,247,.045); }
+.tree-workout { background: rgba(10,12,17,.27); }
+.exercise-row { border-color: rgba(255,255,255,.065); }
+.add-inline { color: #86efac; }
+.sync-ok { color: #86efac; background: rgba(34,197,94,.10); border-color: rgba(34,197,94,.24); }
+.sync-busy { color: #d8b4fe; background: rgba(168,85,247,.10); }
+.sync-error { color: #fca5a5; background: rgba(239,68,68,.10); }
+.routine-selector-row { background: rgba(20,20,29,.62); }
+.routine-selector-row select, .log-exercise select {
+  background: rgba(4,5,9,.65);
+  border-color: rgba(255,255,255,.14);
+}
+.modal-card { background: linear-gradient(145deg, rgba(31,24,43,.96), rgba(13,19,21,.96)); }
+.toast { background: rgba(20,38,27,.95); color: #86efac; border-color: rgba(34,197,94,.3); }
+.toast-error { color: #fca5a5; background: rgba(47,20,24,.96); border-color: rgba(239,68,68,.3); }
