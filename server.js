@@ -187,7 +187,7 @@ app.post('/api/data', async (req, res) => {
   }
   try {
     const drive = await getDriveClient(req);
-    const fileId = await findOrCreateDataFile(drive);
+    const fileId = await findOrCreateDataFile(drive, getDriveOwnerKey(req));
     await drive.files.update({
       fileId: fileId,
       media: {
