@@ -1,38 +1,45 @@
 # Cadence
 
-Cadence is a personal workout planner with routine profiles, calendar-led day rotation, workout logging, progression rules, and Google Drive sync.
+Cadence is a workout planner with a reusable workout library, calendar-based Plans, shared exercise progression, and Google Drive sync.
 
-## Start Cadence with one click
+## Launch
 
-### Windows
-Double-click **Cadence.bat** in the project folder. It checks Node.js, installs dependencies on the first run, starts the server, waits until it is ready, and opens Cadence in your browser.
+- **Windows:** Double-click `Cadence.bat`.
+- **macOS / Linux:** Run `bash Cadence.sh`.
+- **Android / Termux:** Run `bash Cadence.sh` from the Cadence folder.
 
-### macOS / Linux
-Run **bash Cadence.sh** from the project folder. It starts the server in the background and opens your browser when available.
+The launcher starts the server and opens **http://localhost:3005**. On the first launch it installs npm dependencies and creates `.env` from `.env.example` if needed.
 
-### Android / Termux
-Run **bash Cadence.sh** from the Cadence directory. It uses Termux's URL opener when available.
+## Google sign-in setup
 
-The local address is **http://localhost:3005**. If Cadence is already running, the launcher simply opens the existing instance.
+Configure `.env` with your Google OAuth credentials:
 
-## First-time Google sign-in setup
+- `GOOGLE_CLIENT_ID`
+- `GOOGLE_CLIENT_SECRET`
+- `GOOGLE_REDIRECT_URI` — local use: `http://localhost:3005/auth/google/callback`
+- `SESSION_SECRET` — use a long random value
 
-The launcher creates .env from .env.example if it does not exist. Make sure .env contains your Google OAuth credentials:
+Register the redirect URI in the Google OAuth client. Keep `.env` private; Git ignores it.
 
-- GOOGLE_CLIENT_ID
-- GOOGLE_CLIENT_SECRET
-- GOOGLE_REDIRECT_URI (for local use, http://localhost:3005/auth/google/callback)
-- SESSION_SECRET (a long random value)
+## How Cadence is organized
 
-The redirect URI must also be registered in the Google OAuth client. Keep .env private; it is ignored by Git.
+- **Workouts** is the reusable library. Create and configure each workout here, including its exercises, set/reps targets, ordering and shared progression rules.
+- **Plan** is the calendar blueprint. Create routine profiles, Days, then add saved workouts from the library to each Day. Days and their workouts can be reordered independently.
+- **Calendar** displays the selected Plan's day cycle. The sequence advances by date even when a session is skipped.
+- **Dashboard** shows today's Day and sessions.
+- **Last activity** shows completed and partial sessions.
 
-## How routine days work
+Workout templates are referenced by ID from Plan Days. Editing a library workout updates every Plan Day that uses that template.
 
-A routine is a long-lived profile containing an ordered sequence of Days. Each Day can contain multiple Workouts, and each Workout can contain Exercises and Sets.
+## Shared exercise progression
 
-The calendar maps dates to that ordered sequence using the routine's **Cycle starts** date. The mapping advances with the calendar whether a workout is completed or skipped. Skipping a day therefore never shifts later workouts.
+Exercises with the same normalized name share one progression profile across all workouts and Plans. A partial result increments the shared consecutive-partial streak; a full result resets it. When the configured partial threshold is reached, the set/reps deload is applied to every workout template containing that exercise. Full-completion progression is tracked similarly, with its own threshold. Rules and streaks live on the shared exercise profile rather than on a Day.
 
-The selected/default routine is remembered in the current browser. Routine structure changes are drafts until **Save routine** is pressed. Existing completion history is migrated to the new routine/day format when the app loads, without discarding legacy workout logs.
+Changes to workout templates and Plans are saved through their respective Save buttons. Adding a set or changing the editor draft does not immediately sync to Drive.
+
+## Data compatibility
+
+On first load after the v4 update, existing workout definitions embedded in the previous routine tree are migrated into the shared workout library. Existing Plan Days are converted to workout-library references, and completion logs are retained with exercise statuses mapped to shared exercise identities.
 
 ## Development
 
@@ -41,4 +48,4 @@ npm install
 npm start
 ```
 
-Server health check: `http://localhost:3005/healthz`
+Health check: `http://localhost:3005/healthz`
