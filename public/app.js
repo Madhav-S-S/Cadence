@@ -158,6 +158,21 @@ function normalizeData(raw) {
         profile.rules.decReps = Math.max(0, Number(profile.rules.decReps ?? 5));
         profile.progress = Object.assign({ successStreak: 0, partialStreak: 0, totalFull: 0, totalPartial: 0, lastOutcome: null }, profile.progress || {});
       }
+      const sharedProfile = data.exerciseProfiles[exercise.exerciseKey];
+      sharedProfile.rules = Object.assign(defaultRules(), sharedProfile.rules || {});
+      if (priorSchemaVersion < 5) {
+        if (Number(sharedProfile.rules.successThreshold) === 3) sharedProfile.rules.successThreshold = 2;
+        if (Number(sharedProfile.rules.incReps) === 2) sharedProfile.rules.incReps = 5;
+        if (Number(sharedProfile.rules.decReps) === 2) sharedProfile.rules.decReps = 5;
+        migrated = true;
+      }
+      delete sharedProfile.rules.incSets;
+      delete sharedProfile.rules.decSets;
+      sharedProfile.rules.successThreshold = Math.max(1, Math.min(50, Number(sharedProfile.rules.successThreshold || 2)));
+      sharedProfile.rules.partialThreshold = Math.max(1, Math.min(50, Number(sharedProfile.rules.partialThreshold || 2)));
+      sharedProfile.rules.incReps = Math.max(0, Math.min(50, Number(sharedProfile.rules.incReps ?? 5)));
+      sharedProfile.rules.decReps = Math.max(0, Math.min(50, Number(sharedProfile.rules.decReps ?? 5)));
+      sharedProfile.progress = Object.assign({ successStreak: 0, partialStreak: 0, totalFull: 0, totalPartial: 0, lastOutcome: null }, sharedProfile.progress || {});
       delete exercise.rules;
       delete exercise.successStreak;
     });
