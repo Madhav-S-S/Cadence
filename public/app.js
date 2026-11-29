@@ -362,7 +362,7 @@ function renderCalendarDetail() {
     return;
   }
   const index = getDayIndex(routine, day) + 1;
-  const counts = countCompleted(selectedCalendarISO, day);
+  const counts = countCompleted(selectedCalendarISO, day, routine);
   const cards = day.workouts.map((workout) => workoutCard(workout, selectedCalendarISO, true)).join('');
   host.innerHTML =
     '<p class="eyebrow">' + (selectedCalendarISO === toIsoDate(new Date()) ? 'TODAY' : 'SELECTED DATE') + '</p>' +
@@ -698,7 +698,7 @@ function openWorkoutLog(workoutId, iso) {
   const day = getDayForDate(routine, iso);
   if (!routine || !workout) return;
   loggingContext = { routineId: routine.id, dayId: day ? day.id : null, workoutId: workoutId, iso: iso };
-  const existing = getWorkoutLog(iso, workoutId);
+  const existing = getWorkoutLog(iso, routine.id, workoutId);
   $('workout-log-title').textContent = workout.name;
   $('workout-log-subtitle').textContent = displayDate(iso, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) + ' · ' + (day ? day.name : routine.name);
   $('workout-log-exercises').innerHTML = workout.exercises.length
