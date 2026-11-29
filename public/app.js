@@ -361,7 +361,7 @@ function renderPlan() {
   if (!select || !host || !header || !tools) return;
   select.innerHTML = appData.routines.map((item) => '<option value="' + escapeHtml(item.id) + '" ' + (item.id === selectedRoutineId ? 'selected' : '') + '>' + escapeHtml(item.name) + '</option>').join('');
   tools.innerHTML = routine ? (planEditing
-    ? '<button class="btn btn-subtle" data-action="plan-cancel">Cancel</button><button class="btn btn-primary" data-action="plan-save">Save plan</button>'
+    ? '<button class="btn btn-danger-outline btn-sm" data-action="plan-delete">Delete plan</button><button class="btn btn-subtle" data-action="plan-cancel">Cancel</button><button class="btn btn-primary" data-action="plan-save">Save plan</button>'
     : '<button class="btn btn-primary" data-action="plan-edit">Edit plan</button>') : '';
   if (!routine) {
     header.innerHTML = '<p class="eyebrow">PLAN PROFILE</p><h2>No plan yet</h2><p class="muted">Create a profile, then arrange saved workouts into Days.</p>';
@@ -424,7 +424,8 @@ function renderWorkouts() {
   editor.innerHTML = '<form id="workout-editor-form" class="workout-editor-form"><div class="editor-topline"><div><p class="eyebrow">' + (workoutDraftOriginalId ? 'EDIT LIBRARY WORKOUT' : 'NEW LIBRARY WORKOUT') + '</p><h2>' + (workoutDraftOriginalId ? 'Configure workout' : 'Create workout') + '</h2></div><div class="editor-actions"><button type="button" class="btn btn-subtle" data-action="workout-cancel">Cancel</button><button type="submit" class="btn btn-primary">' + (workoutDraftOriginalId ? 'Save changes' : 'Save workout') + '</button></div></div><label class="field-label">Workout name<input class="field-control" data-workout-field="name" value="' + escapeHtml(workoutDraft.name) + '" placeholder="e.g. Upper Body Strength" required></label><label class="field-label">Description <span class="muted">(optional)</span><textarea class="field-control" data-workout-field="description" rows="2" placeholder="A short note about this session">' + escapeHtml(workoutDraft.description || '') + '</textarea></label><div class="editor-section-heading"><div><p class="eyebrow">EXERCISE SEQUENCE</p><h3>Build the workout</h3></div><span class="muted">' + workoutDraft.exercises.length + ' exercises</span></div><div class="workout-exercise-stack">' + (exercises || '<div class="empty-day compact-empty"><div><strong>No exercises added yet</strong><p>Add your first exercise to configure sets, reps and shared progression.</p></div></div>') + '</div><button type="button" class="btn btn-outline add-exercise-button" data-action="workout-exercise-add">＋ Add exercise</button><div class="editor-bottom-actions"><button type="button" class="btn btn-subtle" data-action="workout-cancel">Cancel</button><button type="submit" class="btn btn-primary">Save workout</button></div></form>';
 }
 function ruleField(key, field, label, value) {
-  return '<label>' + escapeHtml(label) + '<input type="number" min="0" max="50" data-profile-field="' + field + '" data-exercise-key="' + escapeHtml(key) + '" value="' + Number(value) + '"></label>';
+  const minimum = field === 'successThreshold' || field === 'partialThreshold' ? 1 : 0;
+  return '<label>' + escapeHtml(label) + '<input type="number" min="' + minimum + '" max="50" data-profile-field="' + field + '" data-exercise-key="' + escapeHtml(key) + '" value="' + Math.max(minimum, Number(value)) + '"></label>';
 }
 function startWorkoutEditor(workoutId) {
   if (workoutDraft) {
@@ -607,6 +608,20 @@ function handlePlanAction(button) {
   if (action === 'plan-cancel') return cancelPlanEdit();
   if (action === 'plan-save') return savePlan();
   if (action === 'plan-default') return setDefaultPlan();
+  if (action === 'plan-delete') {
+    if (!routine) return;
+    confirmAction('Delete this Plan?', 'The Plan and its Day assignments will be removed. The workout library and existing activity history will be kept.', 'Delete Plan', async () => {
+      const deletedId = routine.id;
+      appData.routines = appData.routines.filter((item) => item.id !== deletedId);
+      selectedRoutineId = appData.routines[0] ? appData.routines[0].id : null;
+      appData.activeRoutineId = selectedRoutineId;
+      if (selectedRoutineId) localStorage.setItem('cadence.defaultRoutineId', selectedRoutineId);
+      else localStorage.removeItem('cadence.defaultRoutineId');
+      planEditing = false; planBackup = null;
+      try { await saveData(); renderAll(); showView('plan'); showToast('Plan deleted.'); } catch (_) { renderAll(); }
+    });
+    return;
+  }
   if (!routine || !planEditing) return;
   if (action === 'plan-add-day') routine.days.push({ id: uid('day'), name: 'Day ' + (routine.days.length + 1), workouts: [] });
   else if (action === 'plan-pick-workout' && day) return openWorkoutPicker(day.id);
@@ -641,6 +656,7 @@ function handleWorkoutAction(button) {
 function deleteWorkoutFromLibrary(id) {
   const workout = getWorkout(id);
   if (!workout) return;
+  if (workoutDraft) { showToast('Save or cancel the open workout draft before deleting a library workout.', 'error'); return; }
   confirmAction('Delete workout?', '“' + workout.name + '” will be removed from the library and from every Plan Day that uses it. Existing activity history will remain.', 'Delete workout', async () => {
     appData.workouts = appData.workouts.filter((item) => item.id !== id);
     appData.routines.forEach((routine) => routine.days.forEach((day) => { day.workouts = day.workouts.filter((workoutId) => workoutId !== id); }));
