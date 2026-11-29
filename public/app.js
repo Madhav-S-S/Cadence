@@ -1,537 +1,862 @@
+/* Cadence — routine profiles, calendar-based day rotation, and explicit editing. */
 let appData = null;
-let currentMonth = new Date();
-let selectedDateStr = formatDateDDMMYYYY(new Date());
-let selectedIsoStr = toIsoDate(new Date());
+let selectedRoutineId = null;
+let selectedCalendarISO = toIsoDate(new Date());
+let currentMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+let routineEditing = false;
+let routineBackup = null;
+let loggingContext = null;
+let activeView = 'dashboard';
 
-// Format helpers (dd/mm/yyyy display + ISO keys for sorting)
-function toIsoDate(d) {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+const $ = (id) => document.getElementById(id);
+const uid = (prefix) => prefix + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
+
+function toIsoDate(date) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return y + '-' + m + '-' + d;
+}
+function fromIso(iso) {
+  const parts = String(iso).split('-').map(Number);
+  return new Date(parts[0], parts[1] - 1, parts[2]);
+}
+function displayDate(iso, options) {
+  return fromIso(iso).toLocaleDateString('en-IN', options || { day: 'numeric', month: 'short', year: 'numeric' });
+}
+function escapeHtml(value) {
+  const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+  return String(value == null ? '' : value).replace(/[&<>"']/g, (character) => entities[character]);
+}
+function clone(value) { return JSON.parse(JSON.stringify(value)); }
+function moveItem(list, id, direction) {
+  const index = list.findIndex((item) => item.id === id);
+  const next = index + direction;
+  if (index < 0 || next < 0 || next >= list.length) return;
+  const moved = list.splice(index, 1)[0];
+  list.splice(next, 0, moved);
+}
+function defaultRules() {
+  return { successThreshold: 3, incSets: 0, incReps: 2, decSets: 1, decReps: 2 };
 }
 
-function formatDateDDMMYYYY(d) {
-  const day = String(d.getDate()).padStart(2, '0');
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const y = d.getFullYear();
-  return `${day}/${m}/${y}`;
+function normalizeData(raw) {
+  const data = raw && typeof raw === 'object' ? raw : {};
+  data.routines = Array.isArray(data.routines) ? data.routines : [];
+  data.logs = data.logs && typeof data.logs === 'object' ? data.logs : {};
+  let migrated = Number(data.schemaVersion || 1) < 2;
+
+  data.routines.forEach((routine) => {
+    routine.id = routine.id || uid('routine');
+    routine.name = routine.name || 'Untitled routine';
+
+    if (!Array.isArray(routine.days)) {
+      const oldWorkouts = Array.isArray(routine.workouts) ? routine.workouts : [];
+      const schedule = routine.schedule && typeof routine.schedule === 'object' ? routine.schedule : {};
+      const orderedIds = [];
+      Object.keys(schedule).sort((a, b) => Number(a) - Number(b)).forEach((dayKey) => {
+        const workoutId = schedule[dayKey];
+        if (workoutId && !orderedIds.includes(workoutId)) orderedIds.push(workoutId);
+      });
+      oldWorkouts.forEach((workout) => {
+        if (!orderedIds.includes(workout.id)) orderedIds.push(workout.id);
+      });
+      routine.days = orderedIds.map((workoutId, index) => ({
+        id: uid('day'),
+        name: 'Day ' + (index + 1),
+        workouts: oldWorkouts.filter((workout) => workout.id === workoutId)
+      }));
+      routine.workouts = [];
+      routine.schedule = undefined;
+      migrated = true;
+    }
+
+    routine.days = routine.days.map((day, index) => ({
+      id: day.id || uid('day'),
+      name: day.name || 'Day ' + (index + 1),
+      workouts: Array.isArray(day.workouts) ? day.workouts : []
+    }));
+
+    routine.days.forEach((day) => {
+      day.workouts.forEach((workout) => {
+        workout.id = workout.id || uid('workout');
+        workout.name = workout.name || 'Workout';
+        workout.exercises = Array.isArray(workout.exercises) ? workout.exercises : [];
+        workout.exercises.forEach((exercise) => {
+          exercise.id = exercise.id || uid('exercise');
+          exercise.name = exercise.name || 'Exercise';
+          exercise.successStreak = Number(exercise.successStreak || 0);
+          exercise.rules = Object.assign(defaultRules(), exercise.rules || {});
+          exercise.sets = Array.isArray(exercise.sets) ? exercise.sets : [];
+          exercise.sets.forEach((set) => {
+            set.id = set.id || uid('set');
+            set.reps = Math.max(1, Number(set.reps || 10));
+          });
+        });
+      });
+    });
+
+    if (!routine.startDate || !/^\d{4}-\d{2}-\d{2}$/.test(routine.startDate)) {
+      routine.startDate = toIsoDate(new Date());
+      migrated = true;
+    }
+  });
+
+  // Convert the original one-workout-per-date log format without discarding history.
+  Object.entries(data.logs).forEach(([iso, entry]) => {
+    if (!entry || typeof entry !== 'object' || entry.workouts) return;
+    if (!entry.workoutId) return;
+    const owner = data.routines.find((routine) =>
+      routine.days.some((day) => day.workouts.some((workout) => workout.id === entry.workoutId))
+    );
+    const day = owner && owner.days.find((item) => item.workouts.some((workout) => workout.id === entry.workoutId));
+    data.logs[iso] = {
+      routineId: owner ? owner.id : data.activeRoutineId,
+      dayId: day ? day.id : null,
+      workouts: {
+        [entry.workoutId]: {
+          status: entry.status === 'partial' ? 'partial' : 'complete',
+          exerciseStatuses: entry.exerciseStatuses || {},
+          notes: entry.notes || '',
+          completedAt: entry.completedAt || iso
+        }
+      }
+    };
+    migrated = true;
+  });
+
+  data.activeRoutineId = data.activeRoutineId || (data.routines[0] && data.routines[0].id) || null;
+  data.schemaVersion = 2;
+  return { data: data, migrated: migrated };
 }
 
-function isoToDisplay(iso) {
-  const [y, m, d] = iso.split('-');
-  return `${d}/${m}/${y}`;
+function getRoutine() {
+  return appData && appData.routines.find((routine) => routine.id === selectedRoutineId) || null;
+}
+function findWorkout(routine, workoutId) {
+  if (!routine) return null;
+  for (const day of routine.days) {
+    const workout = day.workouts.find((item) => item.id === workoutId);
+    if (workout) return workout;
+  }
+  return null;
+}
+function findExercise(exerciseId) {
+  const routine = getRoutine();
+  if (!routine) return null;
+  for (const day of routine.days) {
+    for (const workout of day.workouts) {
+      const exercise = workout.exercises.find((item) => item.id === exerciseId);
+      if (exercise) return exercise;
+    }
+  }
+  return null;
+}
+function getDayForDate(routine, iso) {
+  if (!routine || !routine.days.length) return null;
+  const start = fromIso(routine.startDate || toIsoDate(new Date()));
+  const target = fromIso(iso);
+  const offset = Math.round((target - start) / 86400000);
+  const index = ((offset % routine.days.length) + routine.days.length) % routine.days.length;
+  return routine.days[index];
+}
+function getDayIndex(routine, day) {
+  return routine ? routine.days.findIndex((item) => item.id === day.id) : -1;
+}
+function getWorkoutLog(iso, workoutId) {
+  const entry = appData.logs[iso];
+  return entry && entry.workouts ? entry.workouts[workoutId] || null : null;
+}
+function countCompleted(iso, day) {
+  if (!day) return { done: 0, total: 0, partial: 0 };
+  let done = 0;
+  let partial = 0;
+  day.workouts.forEach((workout) => {
+    const log = getWorkoutLog(iso, workout.id);
+    if (log) {
+      done += 1;
+      if (log.status === 'partial') partial += 1;
+    }
+  });
+  return { done: done, total: day.workouts.length, partial: partial };
+}
+function ensureDateLog(iso, routine, day) {
+  if (!appData.logs[iso] || typeof appData.logs[iso] !== 'object') {
+    appData.logs[iso] = { routineId: routine.id, dayId: day ? day.id : null, workouts: {} };
+  }
+  if (!appData.logs[iso].workouts) appData.logs[iso].workouts = {};
+  appData.logs[iso].routineId = routine.id;
+  appData.logs[iso].dayId = day ? day.id : null;
+  return appData.logs[iso];
 }
 
-const uid = (prefix) => `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-
-// --- Init & Drive Sync ---
-async function init() {
-  const authScreen = document.getElementById('auth-screen');
-  const appShell = document.getElementById('app-shell');
-  let authenticated = false;
-
+function setSyncStatus(status, kind) {
+  const badge = $('sync-badge');
+  if (!badge) return;
+  badge.textContent = status;
+  badge.className = 'sync-badge' + (kind ? ' sync-' + kind : '');
+}
+async function saveData() {
+  setSyncStatus('Syncing…', 'busy');
   try {
-    const meRes = await fetch('/api/me', {
+    const response = await fetch('/api/data', {
+      method: 'POST',
       credentials: 'same-origin',
-      cache: 'no-store'
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ data: appData })
     });
-    if (!meRes.ok) throw new Error(`Session check failed (${meRes.status})`);
-
-    const me = await meRes.json();
-    authenticated = Boolean(me.authenticated);
-
-    if (!authenticated) {
-      authScreen.classList.remove('hidden');
-      appShell.classList.add('hidden');
-      return;
-    }
-
-    authScreen.classList.add('hidden');
-    appShell.classList.remove('hidden');
-    if (me.user?.picture) document.getElementById('user-avatar').src = me.user.picture;
-
-    setSyncStatus('Loading Drive...');
-    const dataRes = await fetch('/api/data', {
-      credentials: 'same-origin',
-      cache: 'no-store'
-    });
-
-    if (dataRes.status === 401) {
-      authenticated = false;
-      authScreen.classList.remove('hidden');
-      appShell.classList.add('hidden');
-      return;
-    }
-    if (!dataRes.ok) throw new Error(`Drive API error (${dataRes.status})`);
-
-    const payload = await dataRes.json();
-    if (!payload || !payload.data) throw new Error('Google Drive returned an empty response');
-
-    appData = payload.data;
-    appData.routines = Array.isArray(appData.routines) ? appData.routines : [];
-    appData.logs = appData.logs && typeof appData.logs === 'object' ? appData.logs : {};
-
-    setSyncStatus('Synced to Drive');
-    renderTree();
-    renderCalendar();
-    selectDay(selectedIsoStr);
-  } catch (err) {
-    console.error('Init error:', err);
-
-    if (authenticated) {
-      // Keep the authenticated app visible. A Drive/network failure is not a
-      // reason to send a signed-in user back to the Google login screen.
-      authScreen.classList.add('hidden');
-      appShell.classList.remove('hidden');
-      setSyncStatus('Drive load failed');
-
-      const container = document.getElementById('tree-container');
-      container.innerHTML = '';
-      const message = document.createElement('p');
-      message.className = 'muted';
-      message.textContent = 'You are signed in, but Cadence could not load your Google Drive data. Check your connection and Drive access, then retry.';
-      const retry = document.createElement('button');
-      retry.type = 'button';
-      retry.className = 'btn btn-primary';
-      retry.textContent = 'Retry loading';
-      retry.addEventListener('click', () => init());
-      container.append(message, retry);
-    } else {
-      authScreen.classList.remove('hidden');
-      appShell.classList.add('hidden');
-    }
+    if (response.status === 401) throw new Error('Your session expired. Please sign in again.');
+    if (!response.ok) throw new Error('Google Drive sync failed (' + response.status + ').');
+    const result = await response.json();
+    setSyncStatus('Synced to Drive', 'ok');
+    return result;
+  } catch (error) {
+    console.error('Drive save error:', error);
+    setSyncStatus('Sync failed', 'error');
+    showToast(error.message || 'Could not sync to Google Drive.', 'error');
+    throw error;
   }
 }
-
-let syncTimeout = null;
-function saveToDrive() {
-  setSyncStatus('Syncing...');
-  clearTimeout(syncTimeout);
-  syncTimeout = setTimeout(async () => {
-    try {
-      const res = await fetch('/api/data', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ data: appData })
-      });
-      if (res.ok) setSyncStatus('Synced to Drive');
-      else setSyncStatus('Sync Error');
-    } catch {
-      setSyncStatus('Offline');
-    }
-  }, 450);
+function showToast(message, type) {
+  const toast = $('toast');
+  if (!toast) return;
+  toast.textContent = message;
+  toast.className = 'toast toast-' + (type || 'success');
+  toast.classList.remove('hidden');
+  clearTimeout(showToast.timer);
+  showToast.timer = setTimeout(() => toast.classList.add('hidden'), 3200);
 }
 
-function setSyncStatus(text) {
-  document.getElementById('sync-badge').textContent = text;
-}
-
-// --- Tabs & Auth ---
-document.querySelectorAll('.tab-btn').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    document.querySelectorAll('.tab-btn, .tab-content').forEach((el) => el.classList.remove('active'));
-    btn.classList.add('active');
-    document.getElementById(btn.dataset.tab).classList.add('active');
+function showView(viewName) {
+  activeView = viewName;
+  document.querySelectorAll('.tab-btn').forEach((button) => {
+    button.classList.toggle('active', button.dataset.view === viewName);
   });
-});
-
-document.getElementById('logout-btn').addEventListener('click', async () => {
-  await fetch('/auth/logout', { method: 'POST' });
-  location.reload();
-});
-
-// --- Nested Tree Renderer & Mutations ---
-function renderTree() {
-  const container = document.getElementById('tree-container');
-  container.innerHTML = '';
-
-  appData.routines.forEach((routine) => {
-    const rCard = document.createElement('div');
-    rCard.className = 'glass-panel routine-card animate-pop';
-    rCard.innerHTML = `
-      <div class="node-header">
-        <div class="node-title-group">
-          <span class="badge-level lvl-routine">Routine</span>
-          <h3>${escapeHtml(routine.name)}</h3>
-        </div>
-        <div>
-          <button class="btn btn-ghost btn-sm" onclick="addWorkout('${routine.id}')">+ Add Workout</button>
-          <button class="btn btn-ghost btn-sm" onclick="deleteRoutine('${routine.id}')">Delete</button>
-        </div>
-      </div>
-      <div class="node-children" id="workouts-${routine.id}"></div>
-    `;
-    container.appendChild(rCard);
-
-    const wContainer = rCard.querySelector(`#workouts-${routine.id}`);
-    routine.workouts.forEach((workout) => {
-      const wBox = document.createElement('div');
-      wBox.className = 'workout-box tree-node';
-      wBox.innerHTML = `
-        <div class="node-header">
-          <div class="node-title-group">
-            <span class="badge-level lvl-workout">Workout</span>
-            <strong>${escapeHtml(workout.name)}</strong>
-          </div>
-          <div>
-            <button class="btn btn-ghost btn-sm" onclick="addExercise('${routine.id}', '${workout.id}')">+ Add Exercise</button>
-            <button class="btn btn-ghost btn-sm" onclick="deleteWorkout('${routine.id}', '${workout.id}')">Remove</button>
-          </div>
-        </div>
-        <div class="node-children" id="exercises-${workout.id}"></div>
-      `;
-      wContainer.appendChild(wBox);
-
-      const eContainer = wBox.querySelector(`#exercises-${workout.id}`);
-      workout.exercises.forEach((ex) => {
-        const r = ex.rules || { successThreshold: 3, incSets: 0, incReps: 2, decSets: 1, decReps: 2 };
-        const eBox = document.createElement('div');
-        eBox.className = 'exercise-box tree-node';
-        eBox.innerHTML = `
-          <div class="node-header">
-            <div>
-              <div class="node-title-group">
-                <span class="badge-level lvl-exercise">Exercise</span>
-                <strong>${escapeHtml(ex.name)}</strong>
-                <span class="muted">Streak: ${ex.successStreak || 0}/${r.successThreshold}</span>
-              </div>
-              <span class="rule-pill">
-                Rule: ${r.successThreshold}x Full → +${r.incSets}S / +${r.incReps}R • Partial → -${r.decSets}S / -${r.decReps}R
-              </span>
-            </div>
-            <div>
-              <button class="btn btn-ghost btn-sm" onclick="openRulesModal('${routine.id}', '${workout.id}', '${ex.id}')">Rules</button>
-              <button class="btn btn-ghost btn-sm" onclick="addSet('${routine.id}', '${workout.id}', '${ex.id}')">+ Set</button>
-              <button class="btn btn-ghost btn-sm" onclick="deleteExercise('${routine.id}', '${workout.id}', '${ex.id}')">Remove</button>
-            </div>
-          </div>
-          <div class="sets-row">
-            ${ex.sets.map((s, idx) => `
-              <div class="set-chip">
-                <span>Set ${idx + 1}:</span>
-                <button class="rep-btn" onclick="updateReps('${routine.id}', '${workout.id}', '${ex.id}', '${s.id}', -1)">-</button>
-                <strong>${s.reps} reps</strong>
-                <button class="rep-btn" onclick="updateReps('${routine.id}', '${workout.id}', '${ex.id}', '${s.id}', 1)">+</button>
-                <button class="rep-btn" title="Remove set" onclick="deleteSet('${routine.id}', '${workout.id}', '${ex.id}', '${s.id}')">×</button>
-              </div>
-            `).join('')}
-          </div>
-        `;
-        eContainer.appendChild(eBox);
-      });
-    });
+  document.querySelectorAll('.view-panel').forEach((panel) => {
+    panel.classList.toggle('active', panel.id === viewName + '-view');
   });
+  if (viewName === 'calendar') renderCalendar();
+  if (viewName === 'routines') renderRoutine();
+  if (viewName === 'activity') renderActivity();
 }
 
-// Create & Delete Tree Actions
-document.getElementById('add-routine-btn').addEventListener('click', () => {
-  const name = prompt('Routine name (e.g., Push / Pull / Legs):');
-  if (!name) return;
-  appData.routines.push({ id: uid('r'), name: name.trim(), workouts: [] });
-  saveToDrive();
-  renderTree();
-});
-
-window.addWorkout = (rId) => {
-  const name = prompt('Workout session name (e.g., Push Day):');
-  if (!name) return;
-  const routine = appData.routines.find((r) => r.id === rId);
-  routine.workouts.push({ id: uid('w'), name: name.trim(), exercises: [] });
-  saveToDrive();
-  renderTree();
-};
-
-window.addExercise = (rId, wId) => {
-  const name = prompt('Exercise name (e.g., Incline Bench Press):');
-  if (!name) return;
-  const workout = appData.routines.find((r) => r.id === rId).workouts.find((w) => w.id === wId);
-  workout.exercises.push({
-    id: uid('e'),
-    name: name.trim(),
-    successStreak: 0,
-    rules: { successThreshold: 3, incSets: 0, incReps: 2, decSets: 1, decReps: 2 },
-    sets: [
-      { id: uid('s'), reps: 10 },
-      { id: uid('s'), reps: 10 },
-      { id: uid('s'), reps: 10 }
-    ]
-  });
-  saveToDrive();
-  renderTree();
-};
-
-window.addSet = (rId, wId, eId) => {
-  const ex = findExercise(rId, wId, eId);
-  const lastReps = ex.sets.length ? ex.sets[ex.sets.length - 1].reps : 10;
-  ex.sets.push({ id: uid('s'), reps: lastReps });
-  saveToDrive();
-  renderTree();
-};
-
-window.updateReps = (rId, wId, eId, sId, delta) => {
-  const ex = findExercise(rId, wId, eId);
-  const set = ex.sets.find((s) => s.id === sId);
-  set.reps = Math.max(1, set.reps + delta);
-  saveToDrive();
-  renderTree();
-};
-
-window.deleteSet = (rId, wId, eId, sId) => {
-  const ex = findExercise(rId, wId, eId);
-  ex.sets = ex.sets.filter((s) => s.id !== sId);
-  saveToDrive();
-  renderTree();
-};
-
-window.deleteExercise = (rId, wId, eId) => {
-  const w = appData.routines.find((r) => r.id === rId).workouts.find((w) => w.id === wId);
-  w.exercises = w.exercises.filter((e) => e.id !== eId);
-  saveToDrive();
-  renderTree();
-};
-
-window.deleteWorkout = (rId, wId) => {
-  const r = appData.routines.find((r) => r.id === rId);
-  r.workouts = r.workouts.filter((w) => w.id !== wId);
-  saveToDrive();
-  renderTree();
-};
-
-window.deleteRoutine = (rId) => {
-  if (!confirm('Delete this entire routine?')) return;
-  appData.routines = appData.routines.filter((r) => r.id !== rId);
-  saveToDrive();
-  renderTree();
-};
-
-function findExercise(rId, wId, eId) {
-  return appData.routines.find((r) => r.id === rId).workouts.find((w) => w.id === wId).exercises.find((e) => e.id === eId);
-}
-
-// --- Auto-Progression Rules Modal & Engine ---
-window.openRulesModal = (rId, wId, eId) => {
-  const ex = findExercise(rId, wId, eId);
-  const r = ex.rules || { successThreshold: 3, incSets: 0, incReps: 2, decSets: 1, decReps: 2 };
-  document.getElementById('rule-r-id').value = rId;
-  document.getElementById('rule-w-id').value = wId;
-  document.getElementById('rule-e-id').value = eId;
-  document.getElementById('rules-modal-title').textContent = `Rules: ${ex.name}`;
-  document.getElementById('rule-threshold').value = r.successThreshold;
-  document.getElementById('rule-inc-sets').value = r.incSets;
-  document.getElementById('rule-inc-reps').value = r.incReps;
-  document.getElementById('rule-dec-sets').value = r.decSets;
-  document.getElementById('rule-dec-reps').value = r.decReps;
-  document.getElementById('rules-modal').classList.remove('hidden');
-};
-
-document.getElementById('close-rules-btn').addEventListener('click', () => {
-  document.getElementById('rules-modal').classList.add('hidden');
-});
-
-document.getElementById('rules-form').addEventListener('submit', (e) => {
-  e.preventDefault();
-  const ex = findExercise(
-    document.getElementById('rule-r-id').value,
-    document.getElementById('rule-w-id').value,
-    document.getElementById('rule-e-id').value
-  );
-  ex.rules = {
-    successThreshold: Number(document.getElementById('rule-threshold').value),
-    incSets: Number(document.getElementById('rule-inc-sets').value),
-    incReps: Number(document.getElementById('rule-inc-reps').value),
-    decSets: Number(document.getElementById('rule-dec-sets').value),
-    decReps: Number(document.getElementById('rule-dec-reps').value)
-  };
-  document.getElementById('rules-modal').classList.add('hidden');
-  saveToDrive();
-  renderTree();
-});
-
-function applyProgressionRules(workout, exerciseStatuses) {
-  const adjustments = [];
-
-  workout.exercises.forEach((ex) => {
-    const status = exerciseStatuses[ex.id]; // 'full' | 'partial'
-    const rules = ex.rules;
-    if (!rules || !status) return;
-
-    if (status === 'full') {
-      ex.successStreak = (ex.successStreak || 0) + 1;
-      if (ex.successStreak >= rules.successThreshold) {
-        ex.successStreak = 0; // Reset cycle after leveling up
-        if (rules.incReps > 0) {
-          ex.sets.forEach((s) => (s.reps += rules.incReps));
-        }
-        if (rules.incSets > 0) {
-          const baseReps = ex.sets.length ? ex.sets[ex.sets.length - 1].reps : 10;
-          for (let i = 0; i < rules.incSets; i++) {
-            ex.sets.push({ id: uid('s'), reps: baseReps });
-          }
-        }
-        adjustments.push(`${ex.name}: Leveled up (+${rules.incSets} sets, +${rules.incReps} reps)`);
-      }
-    } else if (status === 'partial') {
-      ex.successStreak = 0;
-      if (rules.decSets > 0 && ex.sets.length > 1) {
-        const removeCount = Math.min(rules.decSets, ex.sets.length - 1);
-        ex.sets.splice(-removeCount, removeCount);
-      }
-      if (rules.decReps > 0) {
-        ex.sets.forEach((s) => (s.reps = Math.max(1, s.reps - rules.decReps)));
-      }
-      adjustments.push(`${ex.name}: Deloaded (-${rules.decSets} sets, -${rules.decReps} reps)`);
-    }
-  });
-
-  return adjustments;
-}
-
-// --- Calendar & Daily Logging ---
-function renderCalendar() {
-  const year = currentMonth.getFullYear();
-  const month = currentMonth.getMonth();
-  document.getElementById('cal-month-label').textContent = currentMonth.toLocaleString('en-IN', {
-    month: 'long',
-    year: 'numeric'
-  });
-
-  const firstDay = new Date(year, month, 1).getDay();
-  const daysInMonth = new Date(year, month + 1, 0).getDate();
-  const grid = document.getElementById('cal-grid');
-  grid.innerHTML = '';
-
-  for (let i = 0; i < firstDay; i++) {
-    const empty = document.createElement('div');
-    empty.className = 'cal-day empty';
-    grid.appendChild(empty);
-  }
-
-  for (let d = 1; d <= daysInMonth; d++) {
-    const iso = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-    const log = appData.logs[iso];
-    const cell = document.createElement('div');
-    cell.className = `cal-day ${iso === selectedIsoStr ? 'selected' : ''} ${log ? 'status-' + log.status : ''}`;
-    cell.innerHTML = `<span>${d}</span>${log ? '<span class="status-dot"></span>' : ''}`;
-    cell.addEventListener('click', () => selectDay(iso));
-    grid.appendChild(cell);
-  }
-}
-
-document.getElementById('prev-month').addEventListener('click', () => {
-  currentMonth.setMonth(currentMonth.getMonth() - 1);
+function renderAll() {
+  renderDashboard();
   renderCalendar();
-});
-document.getElementById('next-month').addEventListener('click', () => {
-  currentMonth.setMonth(currentMonth.getMonth() + 1);
-  renderCalendar();
-});
+  renderRoutine();
+  renderActivity();
+}
 
-function selectDay(iso) {
-  selectedIsoStr = iso;
-  renderCalendar();
+function renderDashboard() {
+  const routine = getRoutine();
+  const today = toIsoDate(new Date());
+  const title = $('dashboard-date');
+  if (title) title.textContent = displayDate(today, { weekday: 'long', day: 'numeric', month: 'long' });
 
-  document.getElementById('selected-date-title').textContent = `Session Log — ${isoToDisplay(iso)}`;
-  const container = document.getElementById('log-form-container');
-  container.classList.remove('hidden');
-
-  const allWorkouts = appData.routines.flatMap((r) =>
-    r.workouts.map((w) => ({ routineId: r.id, routineName: r.name, workout: w }))
-  );
-
-  if (!allWorkouts.length) {
-    container.innerHTML = `<p class="muted">Create a Routine and Workout in the Routine Tree tab first.</p>`;
+  const container = $('dashboard-content');
+  if (!container) return;
+  if (!routine) {
+    container.innerHTML = '<div class="empty-state"><div class="empty-icon">＋</div><h2>Build your first routine</h2><p>Create a routine profile, then arrange its days and workouts.</p><button class="btn btn-primary" data-go-routines="true">Create routine</button></div>';
     return;
   }
 
-  const existingLog = appData.logs[iso];
-  const activeWorkoutId = existingLog?.workoutId || allWorkouts[0].workout.id;
+  const day = getDayForDate(routine, today);
+  const counts = countCompleted(today, day);
+  const percent = counts.total ? Math.round((counts.done / counts.total) * 100) : 0;
+  const dayIndex = getDayIndex(routine, day) + 1;
+  const workoutCards = day && day.workouts.length
+    ? day.workouts.map((workout) => workoutCard(workout, today, true)).join('')
+    : '<div class="empty-day"><span class="rest-symbol">↗</span><div><strong>Open day</strong><p>No workouts are assigned to this day. Enjoy the recovery or add a workout in Routines.</p></div></div>';
 
-  container.innerHTML = `
-    <label>Workout Session:
-      <select id="log-workout-select">
-        ${allWorkouts.map((item) => `
-          <option value="${item.workout.id}" ${item.workout.id === activeWorkoutId ? 'selected' : ''}>
-            ${escapeHtml(item.routineName)} → ${escapeHtml(item.workout.name)}
-          </option>
-        `).join('')}
-      </select>
-    </label>
-    <div id="log-exercises-list" style="margin-top:1rem;"></div>
-    <label style="display:block; margin-top:0.8rem;">Notes (optional):
-      <input type="text" id="log-notes" placeholder="e.g., Left shoulder tight on set 3" value="${escapeHtml(existingLog?.notes || '')}" />
-    </label>
-    <div style="display:flex; gap:0.6rem; margin-top:1rem;">
-      <button type="button" id="save-log-btn" class="btn btn-green">Log Session & Apply Rules</button>
-    </div>
-    <div id="rule-feedback" class="rule-pill hidden" style="margin-top:0.8rem;"></div>
-  `;
+  container.innerHTML =
+    '<section class="welcome-row"><div><p class="eyebrow">YOUR TRAINING PLAN</p><h1>Today, in rhythm.</h1><p class="muted">Your routine advances by calendar day. Skipping a session never shifts the plan.</p></div><div class="date-chip"><span class="date-chip-dot"></span>' + escapeHtml(displayDate(today)) + '</div></section>' +
+    '<section class="today-hero panel">' +
+      '<div class="today-hero-main"><div class="hero-meta"><span class="tag tag-lime">TODAY’S DAY</span><span class="muted">' + escapeHtml(routine.name) + '</span></div>' +
+      '<h2>' + escapeHtml(day ? day.name : 'No days configured') + '</h2><p class="hero-subtitle">' + (day && day.workouts.length ? day.workouts.length + ' workout' + (day.workouts.length === 1 ? '' : 's') + ' planned for Day ' + dayIndex : 'Add days and workouts to start your plan') + '</p>' +
+      '<div class="progress-block"><div class="progress-caption"><span>' + counts.done + ' of ' + counts.total + ' workouts logged</span><strong>' + percent + '%</strong></div><div class="progress-track"><span style="width:' + percent + '%"></span></div></div></div>' +
+      '<div class="hero-day-number"><span>DAY</span><strong>' + String(dayIndex).padStart(2, '0') + '</strong><small>OF ' + String(routine.days.length).padStart(2, '0') + '</small></div>' +
+    '</section>' +
+    '<div class="section-heading"><div><p class="eyebrow">TODAY’S WORKOUTS</p><h2>What’s on the plan</h2></div><button class="btn btn-subtle" data-go-routines="true">Configure routine ↗</button></div>' +
+    '<div class="workout-grid">' + workoutCards + '</div>';
+}
 
-  const renderExerciseCheckers = () => {
-    const wId = document.getElementById('log-workout-select').value;
-    const found = allWorkouts.find((x) => x.workout.id === wId);
-    const list = document.getElementById('log-exercises-list');
-    list.innerHTML = found.workout.exercises.map((ex) => {
-      const prevStatus = existingLog?.exerciseStatuses?.[ex.id] || 'full';
-      return `
-        <div class="log-exercise-row">
-          <div>
-            <strong>${escapeHtml(ex.name)}</strong>
-            <div class="muted">${ex.sets.length} sets (${ex.sets.map((s) => s.reps).join(', ')} reps)</div>
-          </div>
-          <select class="ex-status-select" data-ex-id="${ex.id}" style="width:auto;">
-            <option value="full" ${prevStatus === 'full' ? 'selected' : ''}>Full Completed</option>
-            <option value="partial" ${prevStatus === 'partial' ? 'selected' : ''}>Partial / Incomplete</option>
-          </select>
-        </div>
-      `;
+function workoutCard(workout, iso, canLog) {
+  const log = getWorkoutLog(iso, workout.id);
+  const count = workout.exercises.length;
+  const sets = workout.exercises.reduce((sum, exercise) => sum + exercise.sets.length, 0);
+  const exerciseList = workout.exercises.slice(0, 4).map((exercise) =>
+    '<span class="exercise-preview">' + escapeHtml(exercise.name) + '<small>' + exercise.sets.length + ' sets</small></span>'
+  ).join('');
+  const more = count > 4 ? '<span class="exercise-more">+' + (count - 4) + ' more</span>' : '';
+  const state = log ? (log.status === 'partial' ? '<span class="status-pill partial">Partial</span>' : '<span class="status-pill complete">Completed</span>') : '<span class="status-pill pending">Not logged</span>';
+  const action = canLog
+    ? '<button class="btn ' + (log ? 'btn-subtle' : 'btn-primary') + ' btn-block" data-log-workout="' + escapeHtml(workout.id) + '" data-log-date="' + escapeHtml(iso) + '">' + (log ? 'View / update log' : 'Log workout') + '</button>'
+    : '';
+  return '<article class="workout-card panel"><div class="workout-card-top"><span class="workout-index">SESSION</span>' + state + '</div><h3>' + escapeHtml(workout.name) + '</h3><p class="muted">' + count + ' exercises <span class="dot-sep">·</span> ' + sets + ' total sets</p><div class="exercise-preview-list">' + (exerciseList || '<span class="muted">No exercises added yet</span>') + more + '</div>' + action + '</article>';
+}
+
+function renderCalendar() {
+  const routine = getRoutine();
+  const label = $('calendar-month-label');
+  const grid = $('calendar-grid');
+  if (!label || !grid) return;
+  label.textContent = currentMonth.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+  const year = currentMonth.getFullYear();
+  const month = currentMonth.getMonth();
+  const firstWeekday = new Date(year, month, 1).getDay();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  let html = '';
+  for (let i = 0; i < firstWeekday; i++) html += '<div class="calendar-blank"></div>';
+
+  for (let date = 1; date <= daysInMonth; date++) {
+    const iso = year + '-' + String(month + 1).padStart(2, '0') + '-' + String(date).padStart(2, '0');
+    const day = routine ? getDayForDate(routine, iso) : null;
+    const counts = countCompleted(iso, day);
+    const today = iso === toIsoDate(new Date());
+    const selected = iso === selectedCalendarISO;
+    const complete = counts.total > 0 && counts.done === counts.total;
+    const partial = counts.done > 0 && !complete;
+    const dayNumber = day && routine ? routine.days.indexOf(day) + 1 : null;
+    const statusClass = complete ? 'has-complete' : partial ? 'has-partial' : '';
+    html += '<button class="calendar-cell ' + (today ? 'is-today' : '') + ' ' + (selected ? 'is-selected' : '') + ' ' + statusClass + '" data-calendar-date="' + iso + '">' +
+      '<span class="calendar-date-number">' + date + '</span>' +
+      (day ? '<span class="calendar-day-label">D' + dayNumber + '</span>' : '') +
+      (counts.done ? '<span class="calendar-dot"></span>' : '') +
+      '</button>';
+  }
+  grid.innerHTML = html;
+  renderCalendarDetail();
+}
+
+function renderCalendarDetail() {
+  const routine = getRoutine();
+  const host = $('calendar-detail');
+  if (!host) return;
+  if (!routine) {
+    host.innerHTML = '<div class="empty-state compact"><h3>No routine selected</h3><p>Create a routine to populate the calendar.</p></div>';
+    return;
+  }
+  const day = getDayForDate(routine, selectedCalendarISO);
+  if (!day) {
+    host.innerHTML = '<div class="empty-state compact"><h3>No days configured</h3><p>Add days to this routine to begin the calendar cycle.</p></div>';
+    return;
+  }
+  const index = getDayIndex(routine, day) + 1;
+  const counts = countCompleted(selectedCalendarISO, day);
+  const cards = day.workouts.map((workout) => workoutCard(workout, selectedCalendarISO, true)).join('');
+  host.innerHTML =
+    '<p class="eyebrow">' + (selectedCalendarISO === toIsoDate(new Date()) ? 'TODAY' : 'SELECTED DATE') + '</p>' +
+    '<h2>' + escapeHtml(displayDate(selectedCalendarISO, { weekday: 'long', day: 'numeric', month: 'long' })) + '</h2>' +
+    '<div class="calendar-day-summary"><span class="tag tag-lime">DAY ' + index + '</span><strong>' + escapeHtml(day.name) + '</strong><span class="muted">' + counts.done + '/' + counts.total + ' workouts logged</span></div>' +
+    '<div class="calendar-workouts">' + (cards || '<div class="empty-day"><div><strong>Rest / recovery day</strong><p>No workouts assigned.</p></div></div>') + '</div>';
+}
+
+function renderRoutine() {
+  const routine = getRoutine();
+  const select = $('routine-select');
+  const host = $('routine-tree');
+  const header = $('routine-profile');
+  const tools = $('routine-tools');
+  if (!select || !host || !header || !tools) return;
+
+  select.innerHTML = appData.routines.map((item) =>
+    '<option value="' + escapeHtml(item.id) + '" ' + (item.id === selectedRoutineId ? 'selected' : '') + '>' + escapeHtml(item.name) + '</option>'
+  ).join('');
+
+  tools.innerHTML = routine
+    ? (routineEditing
+      ? '<button class="btn btn-subtle" data-action="cancel-edit">Cancel</button><button class="btn btn-primary" data-action="save-routine">Save routine</button>'
+      : '<button class="btn btn-primary" data-action="edit-routine">Edit routine</button>')
+    : '';
+
+  if (!routine) {
+    header.innerHTML = '<div><p class="eyebrow">ROUTINE PROFILE</p><h2>No routine yet</h2><p class="muted">Create a profile to build a repeatable training plan.</p></div>';
+    host.innerHTML = '<div class="empty-state"><div class="empty-icon">＋</div><h3>Your routine starts here</h3><p>Keep routines as long-lived profiles. Edit the structure only when your plan changes.</p><button class="btn btn-primary" data-action="new-routine">Create routine</button></div>';
+    return;
+  }
+
+  const todayDay = getDayForDate(routine, toIsoDate(new Date()));
+  const startDate = routine.startDate || toIsoDate(new Date());
+  header.innerHTML =
+    '<div class="routine-profile-copy"><p class="eyebrow">ROUTINE PROFILE</p>' +
+    (routineEditing
+      ? '<input class="profile-name-input" type="text" data-edit-name="routine" value="' + escapeHtml(routine.name) + '" aria-label="Routine name">'
+      : '<h2>' + escapeHtml(routine.name) + '</h2>') +
+    '<p class="muted">' + routine.days.length + ' days in rotation <span class="dot-sep">·</span> Started ' + escapeHtml(displayDate(startDate)) + '</p></div>' +
+    '<div class="routine-profile-side"><span class="default-label">' + (localStorage.getItem('cadence.defaultRoutineId') === routine.id ? '★ Default routine' : 'Routine profile') + '</span>' +
+    (routineEditing
+      ? '<label class="start-date-edit">Cycle starts<input type="date" data-edit-start value="' + escapeHtml(startDate) + '"></label>'
+      : '<button class="btn btn-subtle btn-sm" data-action="make-default">' + (localStorage.getItem('cadence.defaultRoutineId') === routine.id ? 'Default selected' : 'Make default') + '</button>') +
+    '</div>';
+
+  if (!routine.days.length) {
+    host.innerHTML = '<div class="empty-state compact"><h3>No days configured</h3><p>Add Day 1 to begin building the routine.</p>' + (routineEditing ? '<button class="btn btn-primary" data-action="add-day">+ Add day</button>' : '') + '</div>';
+    return;
+  }
+
+  const todayIndex = getDayIndex(routine, todayDay);
+  host.innerHTML = routine.days.map((day, dayIndex) => {
+    const isCurrent = day.id === (todayDay && todayDay.id);
+    const workoutMarkup = day.workouts.map((workout, workoutIndex) => {
+      const exercises = workout.exercises.map((exercise, exerciseIndex) => {
+        const rules = exercise.rules || defaultRules();
+        const sets = exercise.sets.map((set, setIndex) =>
+          routineEditing
+            ? '<label class="set-edit">S' + (setIndex + 1) + '<input type="number" min="1" max="999" value="' + Number(set.reps) + '" data-set-reps="' + escapeHtml(set.id) + '" data-exercise-id="' + escapeHtml(exercise.id) + '"><span>reps</span>' + reorderButtons('set', set.id, setIndex, exercise.sets.length, day.id, workout.id, exercise.id) + '</label>'
+            : '<span class="set-static"><small>' + (setIndex + 1) + '</small>' + Number(set.reps) + '<em>reps</em></span>'
+        ).join('');
+        return '<div class="exercise-row"><div class="exercise-identity"><span class="exercise-ordinal">' + String(exerciseIndex + 1).padStart(2, '0') + '</span><div>' +
+          (routineEditing
+            ? '<input class="tree-name-input exercise-name-input" type="text" data-edit-name="exercise" data-day-id="' + day.id + '" data-workout-id="' + workout.id + '" data-exercise-id="' + exercise.id + '" value="' + escapeHtml(exercise.name) + '">'
+            : '<strong>' + escapeHtml(exercise.name) + '</strong>') +
+          '<small>Streak ' + Number(exercise.successStreak || 0) + '/' + Number(rules.successThreshold || 3) + '</small></div></div>' +
+          '<div class="exercise-sets">' + (sets || '<span class="muted">No sets</span>') + '</div>' +
+          (routineEditing ? '<div class="tree-actions">' + reorderButtons('exercise', exercise.id, exerciseIndex, workout.exercises.length, day.id, workout.id, exercise.id) +
+            '<button class="icon-button" title="Progression rules" data-action="edit-rules" data-id="' + exercise.id + '">⚙</button>' +
+            '<button class="icon-button danger" title="Remove exercise" data-action="remove-exercise" data-day-id="' + day.id + '" data-workout-id="' + workout.id + '" data-id="' + exercise.id + '">×</button></div>' : '') +
+          '</div>';
+      }).join('');
+
+      return '<article class="tree-workout"><div class="tree-workout-head"><div class="tree-workout-title"><span class="tree-level workout-level">WORKOUT ' + (workoutIndex + 1) + '</span>' +
+        (routineEditing
+          ? '<input class="tree-name-input" type="text" data-edit-name="workout" data-day-id="' + day.id + '" data-workout-id="' + workout.id + '" value="' + escapeHtml(workout.name) + '">'
+          : '<h4>' + escapeHtml(workout.name) + '</h4>') +
+        '</div>' +
+        (routineEditing ? '<div class="tree-actions">' + reorderButtons('workout', workout.id, workoutIndex, day.workouts.length, day.id, workout.id) +
+          '<button class="btn btn-quiet btn-xs" data-action="add-exercise" data-day-id="' + day.id + '" data-workout-id="' + workout.id + '">+ Exercise</button>' +
+          '<button class="icon-button danger" title="Remove workout" data-action="remove-workout" data-day-id="' + day.id + '" data-id="' + workout.id + '">×</button></div>' : '<span class="muted">' + workout.exercises.length + ' exercises</span>') +
+        '</div><div class="exercise-list">' + (exercises || '<p class="muted no-exercises">No exercises in this workout.</p>') + '</div>' +
+        (routineEditing ? '<button class="add-inline" data-action="add-exercise" data-day-id="' + day.id + '" data-workout-id="' + workout.id + '">＋ Add exercise</button>' : '') +
+        '</article>';
     }).join('');
-  };
 
-  renderExerciseCheckers();
-  document.getElementById('log-workout-select').addEventListener('change', renderExerciseCheckers);
+    return '<section class="tree-day panel ' + (isCurrent ? 'current-day' : '') + '"><header class="tree-day-head"><div class="tree-day-title"><span class="day-number">D' + (dayIndex + 1) + '</span><div>' +
+      (routineEditing
+        ? '<input class="tree-name-input day-name-input" type="text" data-edit-name="day" data-day-id="' + day.id + '" value="' + escapeHtml(day.name) + '">'
+        : '<h3>' + escapeHtml(day.name) + '</h3>') +
+      '<p class="muted">' + day.workouts.length + ' workout' + (day.workouts.length === 1 ? '' : 's') + '</p></div>' +
+      (isCurrent ? '<span class="tag tag-lime current-tag">TODAY</span>' : '') + '</div>' +
+      (routineEditing ? '<div class="tree-actions">' + reorderButtons('day', day.id, dayIndex, routine.days.length, day.id) +
+        '<button class="btn btn-quiet btn-xs" data-action="add-workout" data-day-id="' + day.id + '">+ Workout</button>' +
+        '<button class="icon-button danger" title="Remove day" data-action="remove-day" data-id="' + day.id + '">×</button></div>' : '') +
+      '</header><div class="tree-workouts">' + (workoutMarkup || '<div class="empty-day compact-empty"><div><strong>Recovery / rest day</strong><p>Add one or more workouts to this day whenever you need them.</p></div></div>') + '</div>' +
+      (routineEditing ? '<button class="add-inline" data-action="add-workout" data-day-id="' + day.id + '">＋ Add workout to ' + escapeHtml(day.name) + '</button>' : '') +
+      '</section>';
+  }).join('') + (routineEditing ? '<button class="btn btn-outline add-day-button" data-action="add-day">＋ Add day to routine</button><button class="btn btn-danger-outline delete-routine-button" data-action="delete-routine">Delete routine profile</button>' : '');
 
-  document.getElementById('save-log-btn').addEventListener('click', () => {
-    const wId = document.getElementById('log-workout-select').value;
-    const found = allWorkouts.find((x) => x.workout.id === wId);
-    const exerciseStatuses = {};
-    let hasPartial = false;
-
-    document.querySelectorAll('.ex-status-select').forEach((sel) => {
-      exerciseStatuses[sel.dataset.exId] = sel.value;
-      if (sel.value === 'partial') hasPartial = true;
+  if (routineEditing) {
+    document.querySelectorAll('[data-edit-name="routine"]').forEach((input) => {
+      input.addEventListener('input', () => { routine.name = input.value; });
     });
+  }
+}
 
-    const dayStatus = hasPartial ? 'partial' : 'complete';
-    appData.logs[iso] = {
-      workoutId: wId,
-      status: dayStatus,
-      exerciseStatuses,
-      notes: document.getElementById('log-notes').value.trim()
-    };
+function reorderButtons(type, id, index, length, dayId, workoutId, exerciseId) {
+  return '<button class="icon-button" title="Move up" data-action="move" data-type="' + type + '" data-id="' + id + '" data-day-id="' + (dayId || '') + '" data-workout-id="' + (workoutId || '') + '" data-exercise-id="' + (exerciseId || '') + '" data-direction="-1" ' + (index === 0 ? 'disabled' : '') + '>↑</button>' +
+    '<button class="icon-button" title="Move down" data-action="move" data-type="' + type + '" data-id="' + id + '" data-day-id="' + (dayId || '') + '" data-workout-id="' + (workoutId || '') + '" data-exercise-id="' + (exerciseId || '') + '" data-direction="1" ' + (index === length - 1 ? 'disabled' : '') + '>↓</button>';
+}
 
-    const adjustments = applyProgressionRules(found.workout, exerciseStatuses);
-    saveToDrive();
-    renderTree();
-    renderCalendar();
-
-    const fb = document.getElementById('rule-feedback');
-    fb.classList.remove('hidden');
-    fb.textContent = adjustments.length
-      ? `Saved! Auto-adjusted: ${adjustments.join(' | ')}`
-      : `Session logged (${dayStatus.toUpperCase()}) and synced to Google Drive.`;
+function renderActivity() {
+  const host = $('activity-list');
+  if (!host) return;
+  const entries = [];
+  Object.entries(appData.logs || {}).forEach(([iso, entry]) => {
+    if (!entry || !entry.workouts) return;
+    Object.entries(entry.workouts).forEach(([workoutId, log]) => {
+      const routine = appData.routines.find((item) => item.id === entry.routineId) || getRoutine();
+      const workout = findWorkout(routine, workoutId);
+      entries.push({
+        iso: iso,
+        workoutName: workout ? workout.name : 'Workout',
+        routineName: routine ? routine.name : 'Routine',
+        status: log.status || 'complete',
+        notes: log.notes || '',
+        completedAt: log.completedAt || iso
+      });
+    });
   });
+  entries.sort((a, b) => (b.iso + String(b.completedAt)).localeCompare(a.iso + String(a.completedAt)));
+  if (!entries.length) {
+    host.innerHTML = '<div class="empty-state"><div class="empty-icon">⌁</div><h2>No activity yet</h2><p>Logged workouts will appear here with their date, status, and notes.</p></div>';
+    return;
+  }
+  host.innerHTML = '<div class="activity-summary"><div><p class="eyebrow">TRAINING HISTORY</p><h2>' + entries.length + ' logged workout' + (entries.length === 1 ? '' : 's') + '</h2></div><span class="muted">Most recent first</span></div>' +
+    entries.map((entry) => '<article class="activity-row panel"><div class="activity-date"><strong>' + escapeHtml(fromIso(entry.iso).getDate()) + '</strong><span>' + escapeHtml(fromIso(entry.iso).toLocaleDateString('en-IN', { month: 'short' })) + '</span></div><div class="activity-copy"><h3>' + escapeHtml(entry.workoutName) + '</h3><p class="muted">' + escapeHtml(entry.routineName) + ' <span class="dot-sep">·</span> ' + escapeHtml(displayDate(entry.iso, { weekday: 'long', year: 'numeric' })) + '</p>' + (entry.notes ? '<p class="activity-note">' + escapeHtml(entry.notes) + '</p>' : '') + '</div><span class="status-pill ' + (entry.status === 'partial' ? 'partial' : 'complete') + '">' + (entry.status === 'partial' ? 'Partial' : 'Completed') + '</span></article>').join('');
 }
 
-function escapeHtml(str) {
-  const entities = {
-    '&': '&amp;',
-    '<': '&lt;',
-    '>': '&gt;',
-    '"': '&quot;',
-    "'": '&#39;'
+function beginEdit() {
+  const routine = getRoutine();
+  if (!routine || routineEditing) return;
+  routineBackup = clone(routine);
+  routineEditing = true;
+  renderRoutine();
+}
+function cancelEdit() {
+  const routine = getRoutine();
+  if (!routineEditing) return;
+  if (routineBackup) {
+    const index = appData.routines.findIndex((item) => item.id === routine.id);
+    appData.routines[index] = routineBackup;
+  } else {
+    appData.routines = appData.routines.filter((item) => item.id !== routine.id);
+    selectedRoutineId = appData.routines[0] ? appData.routines[0].id : null;
+  }
+  routineEditing = false;
+  routineBackup = null;
+  renderAll();
+}
+async function saveRoutine() {
+  if (!routineEditing) return;
+  const routine = getRoutine();
+  if (!routine) return;
+  routine.name = routine.name.trim() || 'Untitled routine';
+  routine.days.forEach((day, index) => {
+    day.name = day.name.trim() || 'Day ' + (index + 1);
+    day.workouts.forEach((workout) => {
+      workout.name = workout.name.trim() || 'Workout';
+      workout.exercises.forEach((exercise) => {
+        exercise.name = exercise.name.trim() || 'Exercise';
+        exercise.sets.forEach((set) => { set.reps = Math.max(1, Number(set.reps || 1)); });
+      });
+    });
+  });
+  try {
+    await saveData();
+    routineEditing = false;
+    routineBackup = null;
+    renderAll();
+    showToast('Routine saved to Google Drive.');
+  } catch (_) {
+    // Keep edit mode active so the user can retry without losing the draft.
+  }
+}
+function setDefaultRoutine() {
+  if (!getRoutine()) return;
+  localStorage.setItem('cadence.defaultRoutineId', selectedRoutineId);
+  appData.activeRoutineId = selectedRoutineId;
+  renderAll();
+  showToast('Default routine remembered in this browser.');
+}
+function switchRoutine(nextId) {
+  if (routineEditing) {
+    if (!confirm('Discard unsaved routine changes and switch profiles?')) {
+      renderRoutine();
+      return;
+    }
+    cancelEdit();
+  }
+  selectedRoutineId = nextId;
+  appData.activeRoutineId = nextId;
+  localStorage.setItem('cadence.defaultRoutineId', nextId);
+  renderAll();
+}
+
+function addNewRoutine() {
+  const name = prompt('Name this routine profile:', 'My routine');
+  if (!name || !name.trim()) return;
+  const routine = { id: uid('routine'), name: name.trim(), startDate: toIsoDate(new Date()), days: [{ id: uid('day'), name: 'Day 1', workouts: [] }] };
+  appData.routines.push(routine);
+  selectedRoutineId = routine.id;
+  appData.activeRoutineId = routine.id;
+  routineBackup = null;
+  routineEditing = true;
+  renderRoutine();
+}
+function handleTreeAction(button) {
+  const routine = getRoutine();
+  const action = button.dataset.action;
+  const day = routine && routine.days.find((item) => item.id === button.dataset.dayId);
+  const workout = day && day.workouts.find((item) => item.id === button.dataset.workoutId);
+  const exercise = workout && workout.exercises.find((item) => item.id === button.dataset.exerciseId);
+
+  if (action === 'edit-routine') return beginEdit();
+  if (action === 'cancel-edit') return cancelEdit();
+  if (action === 'save-routine') return saveRoutine();
+  if (action === 'new-routine') return addNewRoutine();
+  if (action === 'make-default') return setDefaultRoutine();
+  if (!routine || !routineEditing) return;
+
+  if (action === 'add-day') {
+    routine.days.push({ id: uid('day'), name: 'Day ' + (routine.days.length + 1), workouts: [] });
+  } else if (action === 'add-workout' && day) {
+    const name = prompt('Workout name:', 'New workout');
+    if (!name || !name.trim()) return;
+    day.workouts.push({ id: uid('workout'), name: name.trim(), exercises: [] });
+  } else if (action === 'add-exercise' && workout) {
+    const name = prompt('Exercise name:', 'New exercise');
+    if (!name || !name.trim()) return;
+    workout.exercises.push({ id: uid('exercise'), name: name.trim(), successStreak: 0, rules: defaultRules(), sets: [{ id: uid('set'), reps: 10 }, { id: uid('set'), reps: 10 }, { id: uid('set'), reps: 10 }] });
+  } else if (action === 'add-set' && exercise) {
+    const last = exercise.sets[exercise.sets.length - 1];
+    exercise.sets.push({ id: uid('set'), reps: last ? last.reps : 10 });
+  } else if (action === 'remove-day') {
+    if (!confirm('Remove this day and all its workouts?')) return;
+    routine.days = routine.days.filter((item) => item.id !== button.dataset.id);
+  } else if (action === 'remove-workout' && day) {
+    if (!confirm('Remove this workout?')) return;
+    day.workouts = day.workouts.filter((item) => item.id !== button.dataset.id);
+  } else if (action === 'remove-exercise' && workout) {
+    workout.exercises = workout.exercises.filter((item) => item.id !== button.dataset.id);
+  } else if (action === 'delete-routine') {
+    if (!confirm('Delete this routine profile and its structure? Existing activity history will remain.')) return;
+    appData.routines = appData.routines.filter((item) => item.id !== routine.id);
+    selectedRoutineId = appData.routines[0] ? appData.routines[0].id : null;
+    appData.activeRoutineId = selectedRoutineId;
+    routineEditing = false;
+    routineBackup = null;
+    saveData().then(renderAll).catch(() => renderAll());
+    return;
+  } else if (action === 'move') {
+    const type = button.dataset.type;
+    const id = button.dataset.id;
+    const direction = Number(button.dataset.direction);
+    let list = null;
+    if (type === 'day') list = routine.days;
+    if (type === 'workout' && day) list = day.workouts;
+    if (type === 'exercise' && workout) list = workout.exercises;
+    if (type === 'set' && exercise) list = exercise.sets;
+    if (list) moveItem(list, id, direction);
+  } else if (action === 'edit-rules') {
+    openRulesModal(button.dataset.id);
+    return;
+  }
+  renderRoutine();
+}
+
+function openRulesModal(exerciseId) {
+  const exercise = findExercise(exerciseId);
+  if (!exercise) return;
+  const rules = Object.assign(defaultRules(), exercise.rules || {});
+  $('rules-exercise-id').value = exerciseId;
+  $('rules-modal-title').textContent = 'Progression rules · ' + exercise.name;
+  $('rule-threshold').value = rules.successThreshold;
+  $('rule-inc-sets').value = rules.incSets;
+  $('rule-inc-reps').value = rules.incReps;
+  $('rule-dec-sets').value = rules.decSets;
+  $('rule-dec-reps').value = rules.decReps;
+  $('rules-modal').classList.remove('hidden');
+}
+function closeRulesModal() { $('rules-modal').classList.add('hidden'); }
+
+function applyProgressionRules(workout, statuses) {
+  const changes = [];
+  workout.exercises.forEach((exercise) => {
+    const status = statuses[exercise.id];
+    const rules = Object.assign(defaultRules(), exercise.rules || {});
+    if (!status) return;
+    if (status === 'full') {
+      exercise.successStreak = Number(exercise.successStreak || 0) + 1;
+      if (exercise.successStreak >= rules.successThreshold) {
+        exercise.successStreak = 0;
+        exercise.sets.forEach((set) => { set.reps += Number(rules.incReps || 0); });
+        if (rules.incSets > 0) {
+          const base = exercise.sets.length ? exercise.sets[exercise.sets.length - 1].reps : 10;
+          for (let i = 0; i < rules.incSets; i++) exercise.sets.push({ id: uid('set'), reps: base });
+        }
+        changes.push(exercise.name + ' levelled up');
+      }
+    } else if (status === 'partial') {
+      exercise.successStreak = 0;
+      const remove = Math.min(Number(rules.decSets || 0), Math.max(0, exercise.sets.length - 1));
+      if (remove) exercise.sets.splice(-remove, remove);
+      exercise.sets.forEach((set) => { set.reps = Math.max(1, set.reps - Number(rules.decReps || 0)); });
+      changes.push(exercise.name + ' adjusted down');
+    }
+  });
+  return changes;
+}
+
+function openWorkoutLog(workoutId, iso) {
+  const routine = getRoutine();
+  const workout = findWorkout(routine, workoutId);
+  const day = getDayForDate(routine, iso);
+  if (!routine || !workout) return;
+  loggingContext = { routineId: routine.id, dayId: day ? day.id : null, workoutId: workoutId, iso: iso };
+  const existing = getWorkoutLog(iso, workoutId);
+  $('workout-log-title').textContent = workout.name;
+  $('workout-log-subtitle').textContent = displayDate(iso, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) + ' · ' + (day ? day.name : routine.name);
+  $('workout-log-exercises').innerHTML = workout.exercises.length
+    ? workout.exercises.map((exercise) => {
+        const previous = existing && existing.exerciseStatuses ? existing.exerciseStatuses[exercise.id] : 'full';
+        return '<label class="log-exercise"><span><strong>' + escapeHtml(exercise.name) + '</strong><small>' + exercise.sets.length + ' sets · ' + exercise.sets.map((set) => set.reps).join(' / ') + ' reps</small></span><select data-log-status="' + escapeHtml(exercise.id) + '"><option value="full" ' + (previous !== 'partial' ? 'selected' : '') + '>Completed</option><option value="partial" ' + (previous === 'partial' ? 'selected' : '') + '>Partial</option></select></label>';
+      }).join('')
+    : '<p class="muted">This workout has no exercises configured yet.</p>';
+  $('workout-log-notes').value = existing ? existing.notes || '' : '';
+  $('workout-log-save').textContent = existing ? 'Update workout log' : 'Save workout log';
+  $('workout-log-modal').classList.remove('hidden');
+}
+async function submitWorkoutLog(event) {
+  event.preventDefault();
+  if (!loggingContext) return;
+  const routine = appData.routines.find((item) => item.id === loggingContext.routineId);
+  const workout = findWorkout(routine, loggingContext.workoutId);
+  if (!routine || !workout) return;
+  const previous = getWorkoutLog(loggingContext.iso, loggingContext.workoutId);
+  if (previous && !confirm('This workout already has a log. Update it without applying progression a second time?')) return;
+
+  const statuses = {};
+  let hasPartial = false;
+  document.querySelectorAll('[data-log-status]').forEach((select) => {
+    statuses[select.dataset.logStatus] = select.value;
+    if (select.value === 'partial') hasPartial = true;
+  });
+  const entry = ensureDateLog(loggingContext.iso, routine, getDayForDate(routine, loggingContext.iso));
+  entry.workouts[loggingContext.workoutId] = {
+    status: hasPartial ? 'partial' : 'complete',
+    exerciseStatuses: statuses,
+    notes: $('workout-log-notes').value.trim(),
+    completedAt: new Date().toISOString()
   };
-  return String(str ?? '').replace(/[&<>"']/g, (character) => entities[character]);
+  const progression = previous ? [] : applyProgressionRules(workout, statuses);
+  $('workout-log-modal').classList.add('hidden');
+  loggingContext = null;
+  try {
+    await saveData();
+    renderAll();
+    if (progression.length) showToast('Workout logged. ' + progression.join(' · '), 'success');
+    else showToast('Workout logged and synced to Drive.');
+  } catch (_) {
+    renderAll();
+  }
 }
 
+async function init() {
+  try {
+    const meResponse = await fetch('/api/me', { credentials: 'same-origin', cache: 'no-store' });
+    const me = await meResponse.json();
+    if (!me.authenticated) {
+      $('auth-screen').classList.remove('hidden');
+      $('app-shell').classList.add('hidden');
+      return;
+    }
+    $('auth-screen').classList.add('hidden');
+    $('app-shell').classList.remove('hidden');
+    if (me.user && me.user.picture) $('user-avatar').src = me.user.picture;
+    if (me.user && me.user.name) $('user-name').textContent = me.user.name;
+
+    setSyncStatus('Loading Drive…', 'busy');
+    const response = await fetch('/api/data', { credentials: 'same-origin', cache: 'no-store' });
+    if (response.status === 401) {
+      $('auth-screen').classList.remove('hidden');
+      $('app-shell').classList.add('hidden');
+      return;
+    }
+    if (!response.ok) throw new Error('Could not load Google Drive data (' + response.status + ').');
+    const payload = await response.json();
+    const result = normalizeData(payload.data || {});
+    appData = result.data;
+
+    const savedDefault = localStorage.getItem('cadence.defaultRoutineId');
+    selectedRoutineId = appData.routines.some((item) => item.id === savedDefault)
+      ? savedDefault
+      : appData.routines.some((item) => item.id === appData.activeRoutineId)
+        ? appData.activeRoutineId
+        : (appData.routines[0] ? appData.routines[0].id : null);
+    if (selectedRoutineId) {
+      appData.activeRoutineId = selectedRoutineId;
+      localStorage.setItem('cadence.defaultRoutineId', selectedRoutineId);
+    }
+    if (result.migrated) await saveData();
+    setSyncStatus('Synced to Drive', 'ok');
+    renderAll();
+    showView('dashboard');
+  } catch (error) {
+    console.error('Cadence initialization failed:', error);
+    $('auth-screen').classList.add('hidden');
+    $('app-shell').classList.remove('hidden');
+    setSyncStatus('Load failed', 'error');
+    $('dashboard-content').innerHTML = '<div class="empty-state"><h2>Could not load Cadence</h2><p>' + escapeHtml(error.message) + '</p><button class="btn btn-primary" id="retry-load">Retry</button></div>';
+  }
+}
+
+// Navigation and event delegation.
+document.querySelectorAll('.tab-btn').forEach((button) => {
+  button.addEventListener('click', () => showView(button.dataset.view));
+});
+document.addEventListener('click', (event) => {
+  const tabAction = event.target.closest('[data-go-routines]');
+  if (tabAction) { showView('routines'); return; }
+  const logButton = event.target.closest('[data-log-workout]');
+  if (logButton) { openWorkoutLog(logButton.dataset.logWorkout, logButton.dataset.logDate); return; }
+  const calendarButton = event.target.closest('[data-calendar-date]');
+  if (calendarButton) {
+    selectedCalendarISO = calendarButton.dataset.calendarDate;
+    renderCalendar();
+    return;
+  }
+  const actionButton = event.target.closest('[data-action]');
+  if (actionButton) { handleTreeAction(actionButton); return; }
+  if (event.target.id === 'retry-load') init();
+});
+document.addEventListener('change', (event) => {
+  if (event.target.id === 'routine-select') {
+    switchRoutine(event.target.value);
+  }
+});
+document.addEventListener('input', (event) => {
+  const input = event.target;
+  if (input.dataset.editName) {
+    const routine = getRoutine();
+    if (!routine) return;
+    const type = input.dataset.editName;
+    if (type === 'routine') routine.name = input.value;
+    if (type === 'day') {
+      const day = routine.days.find((item) => item.id === input.dataset.dayId);
+      if (day) day.name = input.value;
+    }
+    if (type === 'workout') {
+      const day = routine.days.find((item) => item.id === input.dataset.dayId);
+      const workout = day && day.workouts.find((item) => item.id === input.dataset.workoutId);
+      if (workout) workout.name = input.value;
+    }
+    if (type === 'exercise') {
+      const workout = findWorkout(routine, input.dataset.workoutId);
+      const exercise = workout && workout.exercises.find((item) => item.id === input.dataset.exerciseId);
+      if (exercise) exercise.name = input.value;
+    }
+  }
+  if (input.dataset.setReps) {
+    const exercise = findExercise(input.dataset.exerciseId);
+    const set = exercise && exercise.sets.find((item) => item.id === input.dataset.setReps);
+    if (set) set.reps = Math.max(1, Number(input.value || 1));
+  }
+  if (input.hasAttribute('data-edit-start')) {
+    const routine = getRoutine();
+    if (routine) routine.startDate = input.value;
+  }
+});
+$('add-routine-button').addEventListener('click', addNewRoutine);
+$('calendar-prev').addEventListener('click', () => {
+  currentMonth = new Date(currentMonth.getFullYear(), currentMonth.getMonth() - 1, 1);
+  renderCalendar();
+});
+$('calendar-next').addEventListener('click', () => {
+  currentMonth = new Date(currentMonth.getFullYear(), currentMonth.getMonth() + 1, 1);
+  renderCalendar();
+});
+$('workout-log-form').addEventListener('submit', submitWorkoutLog);
+$('close-workout-log').addEventListener('click', () => {
+  $('workout-log-modal').classList.add('hidden');
+  loggingContext = null;
+});
+$('close-rules-modal').addEventListener('click', closeRulesModal);
+$('rules-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const exercise = findExercise($('rules-exercise-id').value);
+  if (!exercise) return;
+  exercise.rules = {
+    successThreshold: Number($('rule-threshold').value),
+    incSets: Number($('rule-inc-sets').value),
+    incReps: Number($('rule-inc-reps').value),
+    decSets: Number($('rule-dec-sets').value),
+    decReps: Number($('rule-dec-reps').value)
+  };
+  closeRulesModal();
+  renderRoutine();
+});
+$('logout-btn').addEventListener('click', async () => {
+  try { await fetch('/auth/logout', { method: 'POST', credentials: 'same-origin' }); }
+  finally { location.reload(); }
+});
 init();
