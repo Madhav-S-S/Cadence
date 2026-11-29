@@ -596,3 +596,174 @@ body {
   .picker-workout { grid-template-columns: 18px minmax(0,1fr); }
   .picker-workout em { grid-column: 2; }
 }
+
+
+/* Compact, readable shared progression controls */
+.shared-rules {
+  margin-top: .75rem;
+  padding: .72rem .8rem .25rem;
+  border: 1px solid rgba(168,85,247,.17);
+  border-radius: 11px;
+  background: linear-gradient(135deg,rgba(168,85,247,.065),rgba(9,13,18,.20));
+}
+.shared-rules summary {
+  gap: .55rem;
+  color: #e0c4ff;
+  font-size: .72rem;
+  font-weight: 750;
+}
+.shared-rules summary::before {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  background: rgba(168,85,247,.12);
+  border-color: rgba(168,85,247,.28);
+}
+.shared-rules summary small {
+  flex: 1 1 100%;
+  margin-left: 1.78rem;
+  margin-top: -.25rem;
+  font-size: .61rem;
+  line-height: 1.4;
+}
+.shared-rules-grid {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap: .65rem;
+  margin-top: .8rem;
+  align-items: stretch;
+}
+.rule-phase {
+  min-width: 0;
+  padding: .72rem;
+  border: 1px solid rgba(255,255,255,.085);
+  border-radius: 10px;
+  background: rgba(4,7,12,.35);
+}
+.rule-phase-up { border-top: 2px solid rgba(34,197,94,.65); }
+.rule-phase-down { border-top: 2px solid rgba(168,85,247,.72); }
+.rule-phase-heading {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  margin-bottom: .7rem;
+}
+.rule-phase-icon {
+  display: grid;
+  place-items: center;
+  width: 29px;
+  height: 29px;
+  border-radius: 8px;
+  font-size: 1rem;
+  font-weight: 800;
+}
+.rule-phase-up .rule-phase-icon { color: #86efac; background: rgba(34,197,94,.13); }
+.rule-phase-down .rule-phase-icon { color: #d8b4fe; background: rgba(168,85,247,.15); }
+.rule-phase-heading strong {
+  display: block;
+  color: #f2edf8;
+  font: 700 .76rem 'Manrope',sans-serif;
+}
+.rule-phase-heading small {
+  display: block;
+  margin-top: .12rem;
+  color: #929aaa;
+  font-size: .58rem;
+}
+.rule-field {
+  display: flex;
+  flex-direction: column;
+  gap: .3rem;
+  min-width: 0;
+  margin-top: .6rem;
+  color: #c3c8d2;
+  font-size: .63rem;
+  font-weight: 600;
+}
+.rule-number-control {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 39px;
+  border: 1px solid rgba(255,255,255,.11);
+  border-radius: 8px;
+  background: rgba(2,4,9,.55);
+  overflow: hidden;
+  transition: border-color .15s, box-shadow .15s, background .15s;
+}
+.rule-number-control:focus-within {
+  border-color: rgba(168,85,247,.75);
+  box-shadow: 0 0 0 3px rgba(168,85,247,.11);
+  background: rgba(5,4,12,.8);
+}
+.rule-number-control input {
+  width: 100%;
+  min-width: 0;
+  padding: .52rem .65rem;
+  border: 0;
+  outline: 0;
+  color: #fff;
+  background: transparent;
+  font: 700 .92rem 'Manrope',sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.rule-number-control input:focus { box-shadow: none; }
+.rule-number-control small {
+  flex: 0 0 auto;
+  padding: 0 .62rem;
+  color: #8e97a8;
+  font-size: .58rem;
+  font-weight: 600;
+}
+.rule-phase-result {
+  margin: .6rem 0 0;
+  color: #939bab;
+  font-size: .59rem;
+  line-height: 1.45;
+}
+.shared-rules-note {
+  margin: .75rem 0 .45rem;
+  padding-top: .55rem;
+  border-top: 1px solid rgba(255,255,255,.06);
+  color: #9199a8;
+  font-size: .61rem;
+  line-height: 1.5;
+}
+.workout-set-edit {
+  min-height: 40px;
+  gap: .34rem;
+  padding: .3rem .4rem .3rem .5rem;
+}
+.workout-set-edit .icon-button {
+  width: 30px;
+  height: 30px;
+  font-size: .8rem;
+  border-color: rgba(255,255,255,.13);
+  background: rgba(255,255,255,.055);
+  color: #d9c3f7;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform .12s, background .12s, border-color .12s;
+}
+.workout-set-edit .icon-button:hover:not(:disabled) {
+  color: #fff;
+  background: rgba(168,85,247,.22);
+  border-color: rgba(168,85,247,.65);
+  transform: translateY(-1px);
+}
+.workout-set-edit .icon-button:active:not(:disabled) { transform: scale(.94); }
+.workout-set-edit .icon-button:disabled {
+  opacity: .24;
+  cursor: not-allowed;
+}
+.workout-set-edit input {
+  width: 50px;
+  min-height: 30px;
+  font-size: .78rem;
+}
+@media (max-width: 560px) {
+  .shared-rules-grid { grid-template-columns: 1fr; gap: .55rem; }
+  .rule-phase { padding: .7rem; }
+  .shared-rules summary small { flex-basis: 100%; }
+  .workout-sets-editor { gap: .35rem; }
+}
