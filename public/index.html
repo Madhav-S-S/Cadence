@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cadence — Workout Architecture & Progression</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="ambient-glow glow-purple"></div>
+  <div class="ambient-glow glow-green"></div>
+
+  <!-- Login Screen -->
+  <section id="auth-screen" class="auth-container">
+    <div class="glass-card auth-card animate-pop">
+      <div class="logo-mark">
+        <span class="pulse-dot"></span>
+        <h1>CADENCE</h1>
+      </div>
+      <p class="subtitle">Hierarchical Routine Architecture • Auto-Progression Engine • Google Drive Sync</p>
+      <a href="/auth/google" class="btn btn-primary btn-glow">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27 3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10 5.35 0 9.25-3.67 9.25-9.09 0-1.15-.15-1.81-.15-1.81Z"/></svg>
+        Continue with Google Drive
+      </a>
+    </div>
+  </section>
+
+  <!-- Main App -->
+  <div id="app-shell" class="app-shell hidden">
+    <header class="topbar glass-panel">
+      <div class="brand">
+        <span class="pulse-dot"></span>
+        <span class="brand-title">CADENCE</span>
+        <span id="sync-badge" class="sync-badge">Synced to Drive</span>
+      </div>
+      <nav class="tabs">
+        <button class="tab-btn active" data-tab="tree-view">Routine Tree</button>
+        <button class="tab-btn" data-tab="calendar-view">Calendar & Logs</button>
+      </nav>
+      <div class="user-controls">
+        <img id="user-avatar" src="" alt="User" class="avatar" />
+        <button id="logout-btn" class="btn btn-ghost">Logout</button>
+      </div>
+    </header>
+
+    <!-- Tab 1: Nested Tree Builder -->
+    <main id="tree-view" class="tab-content active">
+      <div class="section-header">
+        <div>
+          <h2>Workout Hierarchy Tree</h2>
+          <p class="muted">Routine → Workout → Exercise → Set → Reps</p>
+        </div>
+        <button id="add-routine-btn" class="btn btn-primary">+ New Routine</button>
+      </div>
+      <div id="tree-container" class="tree-container"></div>
+    </main>
+
+    <!-- Tab 2: Calendar & Daily Logging -->
+    <main id="calendar-view" class="tab-content">
+      <div class="calendar-layout">
+        <div class="glass-panel calendar-panel">
+          <div class="cal-header">
+            <button id="prev-month" class="btn btn-icon">←</button>
+            <h2 id="cal-month-label">November 2026</h2>
+            <button id="next-month" class="btn btn-icon">→</button>
+          </div>
+          <div class="cal-weekdays">
+            <span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span>
+          </div>
+          <div id="cal-grid" class="cal-grid"></div>
+        </div>
+
+        <div class="glass-panel log-panel" id="day-inspector">
+          <h3 id="selected-date-title">Select a Date</h3>
+          <p class="muted" id="selected-date-sub">Click any day on the calendar to log completion and trigger progression rules.</p>
+          <div id="log-form-container" class="hidden"></div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Rules Modal -->
+  <div id="rules-modal" class="modal-backdrop hidden">
+    <div class="glass-card modal-card animate-pop">
+      <h3 id="rules-modal-title">Auto-Progression Rules</h3>
+      <p class="muted">Configure dynamic set/rep adjustments based on your logged performance.</p>
+      <form id="rules-form" class="rules-form">
+        <input type="hidden" id="rule-r-id" />
+        <input type="hidden" id="rule-w-id" />
+        <input type="hidden" id="rule-e-id" />
+
+        <div class="rule-group success-border">
+          <h4>On Full Completion Streak</h4>
+          <label>Consecutive full completions required (X times):
+            <input type="number" id="rule-threshold" min="1" max="20" required />
+          </label>
+          <div class="row-2">
+            <label>Increase Sets by:
+              <input type="number" id="rule-inc-sets" min="0" max="10" required />
+            </label>
+            <label>Increase Reps by:
+              <input type="number" id="rule-inc-reps" min="0" max="50" required />
+            </label>
+          </div>
+        </div>
+
+        <div class="rule-group partial-border">
+          <h4>On Partial / Incomplete Session</h4>
+          <div class="row-2">
+            <label>Reduce Sets by:
+              <input type="number" id="rule-dec-sets" min="0" max="10" required />
+            </label>
+            <label>Reduce Reps by:
+              <input type="number" id="rule-dec-reps" min="0" max="50" required />
+            </label>
+          </div>
+        </div>
+
+        <div class="modal-actions">
+          <button type="button" id="close-rules-btn" class="btn btn-ghost">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save Rules</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
