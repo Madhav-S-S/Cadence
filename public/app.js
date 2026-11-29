@@ -8,6 +8,7 @@ let planBackup = null;
 let workoutDraft = null;
 let workoutProfilesDraft = null;
 let workoutDraftOriginalId = null;
+let workoutCommitBackup = null;
 let loggingContext = null;
 let dialogSubmit = null;
 let activeView = 'dashboard';
@@ -121,7 +122,10 @@ function normalizeData(raw) {
     workout.exercises.forEach((exercise) => {
       exercise.id = exercise.id || uid('exercise');
       exercise.name = exercise.name || 'Exercise';
-      exercise.exerciseKey = exercise.exerciseKey || normalizeExerciseKey(exercise.name);
+      if (!exercise.exerciseKey) {
+        exercise.exerciseKey = normalizeExerciseKey(exercise.name);
+        migrated = true;
+      }
       exercise.sets = Array.isArray(exercise.sets) ? exercise.sets : [];
       exercise.sets.forEach((set) => {
         set.id = set.id || uid('set');
@@ -131,6 +135,7 @@ function normalizeData(raw) {
 
       if (!data.exerciseProfiles[exercise.exerciseKey]) {
         const profile = defaultExerciseProfile(exercise.name);
+        migrated = true;
         if (exercise.rules) profile.rules = Object.assign(defaultRules(), exercise.rules);
         profile.progress.successStreak = Number(exercise.successStreak || 0);
         data.exerciseProfiles[exercise.exerciseKey] = profile;
@@ -436,15 +441,22 @@ function startWorkoutEditor(workoutId) {
   workoutDraft = existing ? clone(existing) : { id: uid('workout'), name: '', description: '', exercises: [] };
   workoutDraftOriginalId = existing ? existing.id : null;
   workoutProfilesDraft = clone(appData.exerciseProfiles);
+  workoutCommitBackup = null;
   showView('workouts');
   renderWorkouts();
   const nameInput = $('workout-editor') && $('workout-editor').querySelector('[data-workout-field="name"]');
   if (nameInput) nameInput.focus();
 }
 function cancelWorkoutEditor() {
+  if (workoutCommitBackup) {
+    appData.workouts = workoutCommitBackup.workouts;
+    appData.exerciseProfiles = workoutCommitBackup.exerciseProfiles;
+  }
+  workoutCommitBackup = null;
   workoutDraft = null;
   workoutProfilesDraft = null;
   workoutDraftOriginalId = null;
+  renderAll();
   renderWorkouts();
 }
 function updateExerciseKey(exercise) {
@@ -472,6 +484,9 @@ async function saveWorkoutDraft(event) {
     if (!workoutProfilesDraft[key]) workoutProfilesDraft[key] = defaultExerciseProfile(exercise.name);
     workoutProfilesDraft[key].name = exercise.name;
   });
+  if (!workoutCommitBackup) {
+    workoutCommitBackup = { workouts: clone(appData.workouts), exerciseProfiles: clone(appData.exerciseProfiles) };
+  }
   const original = workoutDraftOriginalId;
   const existingIndex = appData.workouts.findIndex((item) => item.id === original);
   if (existingIndex >= 0) appData.workouts[existingIndex] = clone(workoutDraft);
@@ -479,7 +494,7 @@ async function saveWorkoutDraft(event) {
   appData.exerciseProfiles = clone(workoutProfilesDraft);
   try {
     await saveData();
-    workoutDraft = null; workoutProfilesDraft = null; workoutDraftOriginalId = null;
+    workoutDraft = null; workoutProfilesDraft = null; workoutDraftOriginalId = null; workoutCommitBackup = null;
     renderAll();
     showView('workouts');
     showToast('Workout saved to your library.');
