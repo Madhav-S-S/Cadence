@@ -32,7 +32,7 @@ if not exist "node_modules\express" (
   )
 )
 
-powershell -NoProfile -Command "try { Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:3005/healthz' -TimeoutSec 1 ^| Out-Null; exit 0 } catch { exit 1 }"
+powershell -NoProfile -Command "try { $null = Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:3005/healthz' -TimeoutSec 1; exit 0 } catch { exit 1 }"
 if not errorlevel 1 (
   echo Cadence is already running. Opening it in your browser...
   start "" "http://localhost:3005"
@@ -44,7 +44,7 @@ start "Cadence Server" /min cmd /c "cd /d ""%~dp0"" && npm start"
 set /a attempts=0
 :wait_for_server
 set /a attempts+=1
-powershell -NoProfile -Command "try { Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:3005/healthz' -TimeoutSec 1 ^| Out-Null; exit 0 } catch { exit 1 }"
+powershell -NoProfile -Command "try { $null = Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:3005/healthz' -TimeoutSec 1; exit 0 } catch { exit 1 }"
 if not errorlevel 1 (
   start "" "http://localhost:3005"
   echo Cadence is ready.
