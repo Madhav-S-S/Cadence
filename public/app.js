@@ -27,33 +27,80 @@ const uid = (prefix) => `${prefix}-${Date.now().toString(36)}-${Math.random().to
 
 // --- Init & Drive Sync ---
 async function init() {
-  try {
-    const meRes = await fetch('/api/me');
-    const me = await meRes.json();
+  const authScreen = document.getElementById('auth-screen');
+  const appShell = document.getElementById('app-shell');
+  let authenticated = false;
 
-    if (!me.authenticated) {
-      document.getElementById('auth-screen').classList.remove('hidden');
-      document.getElementById('app-shell').classList.add('hidden');
+  try {
+    const meRes = await fetch('/api/me', {
+      credentials: 'same-origin',
+      cache: 'no-store'
+    });
+    if (!meRes.ok) throw new Error(`Session check failed (${meRes.status})`);
+
+    const me = await meRes.json();
+    authenticated = Boolean(me.authenticated);
+
+    if (!authenticated) {
+      authScreen.classList.remove('hidden');
+      appShell.classList.add('hidden');
       return;
     }
 
-    document.getElementById('auth-screen').classList.add('hidden');
-    document.getElementById('app-shell').classList.remove('hidden');
+    authScreen.classList.add('hidden');
+    appShell.classList.remove('hidden');
     if (me.user?.picture) document.getElementById('user-avatar').src = me.user.picture;
 
     setSyncStatus('Loading Drive...');
-    const dataRes = await fetch('/api/data');
-    if (!dataRes.ok) throw new Error('Drive API error');
-    const payload = await dataRes.json();
-    appData = payload.data;
-    setSyncStatus('Synced to Drive');
+    const dataRes = await fetch('/api/data', {
+      credentials: 'same-origin',
+      cache: 'no-store'
+    });
 
+    if (dataRes.status === 401) {
+      authenticated = false;
+      authScreen.classList.remove('hidden');
+      appShell.classList.add('hidden');
+      return;
+    }
+    if (!dataRes.ok) throw new Error(`Drive API error (${dataRes.status})`);
+
+    const payload = await dataRes.json();
+    if (!payload || !payload.data) throw new Error('Google Drive returned an empty response');
+
+    appData = payload.data;
+    appData.routines = Array.isArray(appData.routines) ? appData.routines : [];
+    appData.logs = appData.logs && typeof appData.logs === 'object' ? appData.logs : {};
+
+    setSyncStatus('Synced to Drive');
     renderTree();
     renderCalendar();
     selectDay(selectedIsoStr);
   } catch (err) {
     console.error('Init error:', err);
-    document.getElementById('auth-screen').classList.remove('hidden');
+
+    if (authenticated) {
+      // Keep the authenticated app visible. A Drive/network failure is not a
+      // reason to send a signed-in user back to the Google login screen.
+      authScreen.classList.add('hidden');
+      appShell.classList.remove('hidden');
+      setSyncStatus('Drive load failed');
+
+      const container = document.getElementById('tree-container');
+      container.innerHTML = '';
+      const message = document.createElement('p');
+      message.className = 'muted';
+      message.textContent = 'You are signed in, but Cadence could not load your Google Drive data. Check your connection and Drive access, then retry.';
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'btn btn-primary';
+      retry.textContent = 'Retry loading';
+      retry.addEventListener('click', () => init());
+      container.append(message, retry);
+    } else {
+      authScreen.classList.remove('hidden');
+      appShell.classList.add('hidden');
+    }
   }
 }
 
@@ -477,7 +524,14 @@ function selectDay(iso) {
 }
 
 function escapeHtml(str) {
-  return String(str).replace(/[&<>"']/g, (m) => ({ '&': '&', '<': '<', '>': '>', '"': '"', "'": ''' }[m]));
+  const entities = {
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;'
+  };
+  return String(str ?? '').replace(/[&<>"']/g, (character) => entities[character]);
 }
 
 init();
