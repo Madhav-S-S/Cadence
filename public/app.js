@@ -12,7 +12,7 @@ let workoutCommitBackup = null;
 let loggingContext = null;
 let dialogSubmit = null;
 let activeView = 'dashboard';
-let saveInFlight = false;
+let saveQueue = Promise.resolve();
 
 const $ = (id) => document.getElementById(id);
 const uid = (prefix) => prefix + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
@@ -249,14 +249,17 @@ function setSyncStatus(status, kind) {
   const badge = $('sync-badge');
   if (badge) { badge.textContent = status; badge.className = 'sync-badge' + (kind ? ' sync-' + kind : ''); }
 }
-async function saveData() {
-  if (saveInFlight) return saveInFlight;
-  setSyncStatus('Syncing…', 'busy');
-  saveInFlight = (async () => {
+function saveData() {
+  // Capture each version at call time and serialize writes. If the user makes
+  // another change while a Drive request is running, the newer snapshot is
+  // queued after it rather than being lost behind a shared in-flight promise.
+  const body = JSON.stringify({ data: appData });
+  const operation = saveQueue.catch(() => null).then(async () => {
+    setSyncStatus('Syncing…', 'busy');
     try {
       const response = await fetch('/api/data', {
         method: 'POST', credentials: 'same-origin', cache: 'no-store',
-        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ data: appData })
+        headers: { 'Content-Type': 'application/json' }, body: body
       });
       if (response.status === 401) throw new Error('Your session expired. Please sign in again.');
       if (!response.ok) throw new Error('Google Drive sync failed (' + response.status + ').');
@@ -268,9 +271,10 @@ async function saveData() {
       setSyncStatus('Sync failed', 'error');
       showToast(error.message || 'Could not sync to Google Drive.', 'error');
       throw error;
-    } finally { saveInFlight = false; }
-  })();
-  return saveInFlight;
+    }
+  });
+  saveQueue = operation;
+  return operation;
 }
 function showToast(message, type) {
   const toast = $('toast');
@@ -504,6 +508,7 @@ async function saveWorkoutDraft(event) {
 }
 function openDialog(title, body, submitLabel, callback) {
   $('app-dialog-title').textContent = title;
+  $('app-dialog-submit').classList.remove('hidden');
   $('app-dialog-body').innerHTML = body;
   $('app-dialog-submit').textContent = submitLabel || 'Save';
   dialogSubmit = callback || null;
@@ -626,6 +631,8 @@ function handlePlanAction(button) {
   if (action === 'plan-delete') {
     if (!routine) return;
     confirmAction('Delete this Plan?', 'The Plan and its Day assignments will be removed. The workout library and existing activity history will be kept.', 'Delete Plan', async () => {
+      const before = clone(appData.routines);
+      const previousSelected = selectedRoutineId;
       const deletedId = routine.id;
       appData.routines = appData.routines.filter((item) => item.id !== deletedId);
       selectedRoutineId = appData.routines[0] ? appData.routines[0].id : null;
@@ -633,7 +640,11 @@ function handlePlanAction(button) {
       if (selectedRoutineId) localStorage.setItem('cadence.defaultRoutineId', selectedRoutineId);
       else localStorage.removeItem('cadence.defaultRoutineId');
       planEditing = false; planBackup = null;
-      try { await saveData(); renderAll(); showView('plan'); showToast('Plan deleted.'); } catch (_) { renderAll(); }
+      try { await saveData(); renderAll(); showView('plan'); showToast('Plan deleted.'); }
+      catch (_) {
+        appData.routines = before; selectedRoutineId = previousSelected; appData.activeRoutineId = previousSelected;
+        planEditing = true; planBackup = null; renderAll();
+      }
     });
     return;
   }
@@ -673,9 +684,12 @@ function deleteWorkoutFromLibrary(id) {
   if (!workout) return;
   if (workoutDraft) { showToast('Save or cancel the open workout draft before deleting a library workout.', 'error'); return; }
   confirmAction('Delete workout?', '“' + workout.name + '” will be removed from the library and from every Plan Day that uses it. Existing activity history will remain.', 'Delete workout', async () => {
+    const beforeWorkouts = clone(appData.workouts);
+    const beforeRoutines = clone(appData.routines);
     appData.workouts = appData.workouts.filter((item) => item.id !== id);
     appData.routines.forEach((routine) => routine.days.forEach((day) => { day.workouts = day.workouts.filter((workoutId) => workoutId !== id); }));
-    try { await saveData(); renderAll(); showView('workouts'); showToast('Workout deleted.'); } catch (_) {}
+    try { await saveData(); renderAll(); showView('workouts'); showToast('Workout deleted.'); }
+    catch (_) { appData.workouts = beforeWorkouts; appData.routines = beforeRoutines; renderAll(); }
   });
 }
 
