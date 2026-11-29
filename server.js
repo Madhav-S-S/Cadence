@@ -55,7 +55,7 @@ const DEFAULT_DATA = {
   routines: [{
     id: 'r-1',
     name: 'Upper / Lower Split',
-    startDate: new Date().toISOString().slice(0, 10),
+    // The browser fills this in using the user's local calendar date.
     days: [
       { id: 'day-1', name: 'Day 1', workouts: ['w-1'] },
       { id: 'day-2', name: 'Day 2', workouts: ['w-2'] }
