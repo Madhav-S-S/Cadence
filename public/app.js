@@ -56,7 +56,8 @@ function normalizeData(raw) {
   data.workouts = Array.isArray(data.workouts) ? data.workouts : [];
   data.exerciseProfiles = data.exerciseProfiles && typeof data.exerciseProfiles === 'object' ? data.exerciseProfiles : {};
   data.logs = data.logs && typeof data.logs === 'object' ? data.logs : {};
-  let migrated = Number(data.schemaVersion || 1) < 5;
+  const priorSchemaVersion = Number(data.schemaVersion || 1);
+  let migrated = priorSchemaVersion < 5;
   const workoutMap = new Map(data.workouts.filter(Boolean).map((workout) => [workout.id, workout]));
 
   data.routines.forEach((routine) => {
@@ -145,6 +146,12 @@ function normalizeData(raw) {
         profile.rules = Object.assign(defaultRules(), profile.rules || {});
         delete profile.rules.incSets;
         delete profile.rules.decSets;
+        if (priorSchemaVersion < 5) {
+          if (Number(profile.rules.successThreshold) === 3) profile.rules.successThreshold = 2;
+          if (Number(profile.rules.incReps) === 2) profile.rules.incReps = 5;
+          if (Number(profile.rules.decReps) === 2) profile.rules.decReps = 5;
+          migrated = true;
+        }
         profile.rules.successThreshold = Math.max(1, Number(profile.rules.successThreshold || 2));
         profile.rules.partialThreshold = Math.max(1, Number(profile.rules.partialThreshold || 2));
         profile.rules.incReps = Math.max(0, Number(profile.rules.incReps ?? 5));
@@ -504,6 +511,7 @@ async function saveWorkoutDraft(event) {
   if (!workoutDraft.exercises.length) { showToast('Add at least one exercise to this workout.', 'error'); return; }
   const emptyExercise = workoutDraft.exercises.find((exercise) => !Array.isArray(exercise.sets) || !exercise.sets.length);
   if (emptyExercise) { showToast('Add at least one set to "' + (emptyExercise.name || 'each exercise') + '" before saving.', 'error'); return; }
+
   workoutDraft.exercises.forEach((exercise) => {
     exercise.name = exercise.name.trim() || 'Exercise';
     exercise.exerciseKey = normalizeExerciseKey(exercise.name);
@@ -519,25 +527,40 @@ async function saveWorkoutDraft(event) {
     ['incReps', 'decReps'].forEach((field) => {
       profile.rules[field] = Math.max(0, Math.min(50, Number(profile.rules[field]) || 0));
     });
+    delete profile.rules.incSets;
+    delete profile.rules.decSets;
     profile.progress = Object.assign({ successStreak: 0, partialStreak: 0, totalFull: 0, totalPartial: 0, lastOutcome: null }, profile.progress || {});
   });
-  if (!workoutCommitBackup) {
-    workoutCommitBackup = { workouts: clone(appData.workouts), exerciseProfiles: clone(appData.exerciseProfiles) };
-  }
+
+  const before = workoutCommitBackup || { workouts: clone(appData.workouts), exerciseProfiles: clone(appData.exerciseProfiles) };
+  const savedDraft = clone(workoutDraft);
+  const savedProfiles = clone(workoutProfilesDraft);
   const original = workoutDraftOriginalId;
   const existingIndex = appData.workouts.findIndex((item) => item.id === original);
-  if (existingIndex >= 0) appData.workouts[existingIndex] = clone(workoutDraft);
-  else appData.workouts.push(clone(workoutDraft));
-  appData.exerciseProfiles = clone(workoutProfilesDraft);
-  try {
-    await saveData();
-    workoutDraft = null; workoutProfilesDraft = null; workoutDraftOriginalId = null; workoutCommitBackup = null;
+  if (existingIndex >= 0) appData.workouts[existingIndex] = clone(savedDraft);
+  else appData.workouts.push(clone(savedDraft));
+  appData.exerciseProfiles = clone(savedProfiles);
+
+  workoutDraft = null;
+  workoutProfilesDraft = null;
+  workoutDraftOriginalId = null;
+  workoutCommitBackup = null;
+  renderAll();
+  showView('workouts');
+  showToast('Workout saved. Syncing to Drive…');
+  saveData().then(() => {
+    showToast('Workout saved to your library.');
+  }).catch(() => {
+    appData.workouts = before.workouts;
+    appData.exerciseProfiles = before.exerciseProfiles;
+    workoutDraft = savedDraft;
+    workoutProfilesDraft = savedProfiles;
+    workoutDraftOriginalId = original;
+    workoutCommitBackup = null;
     renderAll();
     showView('workouts');
-    showToast('Workout saved to your library.');
-  } catch (_) {
-    // Keep the editor open so the user can retry.
-  }
+    showToast('Drive sync failed. Your workout draft has been restored; retry Save workout.', 'error');
+  });
 }
 function openDialog(title, body, submitLabel, callback) {
   $('app-dialog-title').textContent = title;
@@ -629,17 +652,23 @@ function cancelPlanEdit() {
   planEditing = false; planBackup = null;
   renderAll();
 }
-async function savePlan() {
+function savePlan() {
   const routine = getRoutine();
   if (!planEditing || !routine) return;
-  if (!validIsoDate(routine.startDate)) { showToast('Choose a valid cycle start date.', 'error'); return; }
+  if (!validIsoDate(routine.startDate)) { showToast('Choose a valid cycle date.', 'error'); return; }
+  const before = clone(routine);
   routine.name = routine.name.trim() || 'Untitled plan';
   routine.days.forEach((day, index) => { day.name = day.name.trim() || 'Day ' + (index + 1); });
-  try {
-    await saveData();
-    planEditing = false; planBackup = null;
-    renderAll(); showToast('Plan saved to Google Drive.');
-  } catch (_) {}
+  planEditing = false; planBackup = null;
+  renderAll();
+  showToast('Plan saved. Syncing to Drive…');
+  saveData().then(() => showToast('Plan saved to Google Drive.')).catch(() => {
+    const currentIndex = appData.routines.findIndex((item) => item.id === before.id);
+    if (currentIndex >= 0) appData.routines[currentIndex] = before;
+    planEditing = true; planBackup = null;
+    renderAll();
+    showToast('Drive sync failed. Your Plan changes are back in edit mode.', 'error');
+  });
 }
 function setDefaultPlan() {
   if (!getRoutine()) return;
@@ -675,13 +704,14 @@ function handlePlanAction(button) {
       if (selectedRoutineId) localStorage.setItem('cadence.defaultRoutineId', selectedRoutineId);
       else localStorage.removeItem('cadence.defaultRoutineId');
       planEditing = false; planBackup = null;
-      try { await saveData(); renderAll(); showView('plan'); showToast('Plan deleted.'); }
-      catch (_) {
+      renderAll(); showView('plan'); showToast('Plan removed. Syncing to Drive…');
+      saveData().then(() => showToast('Plan deleted.')).catch(() => {
         appData.routines = before; selectedRoutineId = previousSelected; appData.activeRoutineId = previousSelected;
         if (previousSelected) localStorage.setItem('cadence.defaultRoutineId', previousSelected);
         else localStorage.removeItem('cadence.defaultRoutineId');
         planEditing = previousEditing; planBackup = previousBackup; renderAll();
-      }
+        showToast('Drive sync failed. The Plan has been restored.', 'error');
+      });
     });
     return;
   }
@@ -734,16 +764,23 @@ function deleteWorkoutFromLibrary(id) {
   const workout = getWorkout(id);
   if (!workout) return;
   if (workoutDraft) { showToast('Save or cancel the open workout draft before deleting a library workout.', 'error'); return; }
-  confirmAction('Delete workout?', '“' + workout.name + '” will be removed from the library and from every Plan Day that uses it. Existing activity history will remain.', 'Delete workout', async () => {
+  confirmAction('Delete workout?', '“' + workout.name + '” will be removed from the library and from every Plan Day that uses it. Existing activity history will remain.', 'Delete workout', () => {
     const beforeWorkouts = clone(appData.workouts);
     const beforeRoutines = clone(appData.routines);
     appData.workouts = appData.workouts.filter((item) => item.id !== id);
     appData.routines.forEach((routine) => routine.days.forEach((day) => { day.workouts = day.workouts.filter((workoutId) => workoutId !== id); }));
-    try { await saveData(); renderAll(); showView('workouts'); showToast('Workout deleted.'); }
-    catch (_) { appData.workouts = beforeWorkouts; appData.routines = beforeRoutines; renderAll(); }
+    renderAll();
+    showView('workouts');
+    showToast('Workout removed. Syncing to Drive…');
+    saveData().then(() => showToast('Workout deleted.')).catch(() => {
+      appData.workouts = beforeWorkouts;
+      appData.routines = beforeRoutines;
+      renderAll();
+      showView('workouts');
+      showToast('Drive sync failed. The workout has been restored.', 'error');
+    });
   });
 }
-
 function renderWorkoutLog(workout, iso, routine) {
   const existing = getWorkoutLog(iso, routine.id, workout.id);
   loggingContext = { routineId: routine.id, workoutId: workout.id, iso: iso };
@@ -817,12 +854,13 @@ function applySharedProgression(workout, statuses) {
   });
   return changes;
 }
-async function submitWorkoutLog(event) {
+function submitWorkoutLog(event) {
   event.preventDefault();
   if (!loggingContext) return;
   const routine = appData.routines.find((item) => item.id === loggingContext.routineId);
   const workout = getWorkout(loggingContext.workoutId);
   if (!routine || !workout) return;
+  const before = clone(appData);
   const previous = getWorkoutLog(loggingContext.iso, routine.id, workout.id);
   const statuses = {};
   document.querySelectorAll('[data-log-status]').forEach((select) => { statuses[select.dataset.logStatus] = select.value; });
@@ -837,13 +875,16 @@ async function submitWorkoutLog(event) {
   const changes = previous ? [] : applySharedProgression(workout, statuses);
   $('workout-log-modal').classList.add('hidden');
   loggingContext = null;
-  try {
-    await saveData();
-    renderAll();
+  renderAll();
+  showToast('Workout logged. Syncing to Drive…');
+  saveData().then(() => {
     showToast(previous ? 'Workout log updated.' : (changes.length ? 'Session saved. ' + changes.join(' · ') : 'Workout saved and synced to Drive.'));
-  } catch (_) { renderAll(); }
+  }).catch(() => {
+    appData = before;
+    renderAll();
+    showToast('Drive sync failed. The previous data has been restored.', 'error');
+  });
 }
-
 function switchOrConfirm(viewName) {
   if (planEditing && viewName !== 'plan') { showToast('Save or cancel Plan edits before leaving this tab.', 'error'); return; }
   if (workoutDraft && viewName !== 'workouts') { showToast('Save or cancel the open workout draft before leaving this tab.', 'error'); return; }
