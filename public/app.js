@@ -447,7 +447,7 @@ function renderWorkouts() {
     const key = exercise.exerciseKey || normalizeExerciseKey(exercise.name);
     const profile = workoutProfilesDraft[key] || defaultExerciseProfile(exercise.name);
     const rules = Object.assign(defaultRules(), profile.rules || {});
-    const sets = exercise.sets.map((set, setIndex) => '<div class="workout-set-edit"><span>SET ' + (setIndex + 1) + '</span><input type="number" min="1" max="999" data-workout-set-reps="' + set.id + '" value="' + Number(set.reps) + '" aria-label="Set ' + (setIndex + 1) + ' reps"><button type="button" class="icon-button" data-action="workout-set-move" data-exercise-id="' + exercise.id + '" data-id="' + set.id + '" data-direction="-1" ' + (setIndex === 0 ? 'disabled' : '') + '>↑</button><button type="button" class="icon-button" data-action="workout-set-move" data-exercise-id="' + exercise.id + '" data-id="' + set.id + '" data-direction="1" ' + (setIndex === exercise.sets.length - 1 ? 'disabled' : '') + '>↓</button><button type="button" class="icon-button danger" data-action="workout-set-remove" data-exercise-id="' + exercise.id + '" data-id="' + set.id + '">×</button></div>').join('');
+    const sets = exercise.sets.map((set, setIndex) => '<div class="workout-set-edit"><span>SET ' + (setIndex + 1) + '</span><input type="number" min="1" max="999" data-workout-set-reps="' + set.id + '" value="' + Number(set.reps) + '" aria-label="Set ' + (setIndex + 1) + ' reps"><button type="button" class="icon-button" title="Move set up" aria-label="Move set up" data-action="workout-set-move" data-exercise-id="' + exercise.id + '" data-id="' + set.id + '" data-direction="-1" ' + (setIndex === 0 ? 'disabled' : '') + '>↑</button><button type="button" class="icon-button" title="Move set down" aria-label="Move set down" data-action="workout-set-move" data-exercise-id="' + exercise.id + '" data-id="' + set.id + '" data-direction="1" ' + (setIndex === exercise.sets.length - 1 ? 'disabled' : '') + '>↓</button><button type="button" class="icon-button danger" data-action="workout-set-remove" data-exercise-id="' + exercise.id + '" data-id="' + set.id + '">×</button></div>').join('');
     return '<section class="workout-exercise-editor"><div class="workout-exercise-head"><span class="exercise-ordinal">' + String(index + 1).padStart(2, '0') + '</span><input class="exercise-editor-name" data-workout-exercise-name="' + exercise.id + '" value="' + escapeHtml(exercise.name) + '" aria-label="Exercise name"><div class="tree-actions">' + moveButtons('workout-exercise-move', exercise.id, index, workoutDraft.exercises.length, '') + '<button type="button" class="icon-button danger" title="Remove exercise" data-action="workout-exercise-remove" data-id="' + exercise.id + '">×</button></div></div><div class="workout-sets-editor">' + sets + '<button type="button" class="btn btn-quiet btn-xs" data-action="workout-set-add" data-id="' + exercise.id + '">＋ Add set</button></div>' +
       '<details class="shared-rules" open><summary><span>Shared progression</span><small>One rule set for every "' + escapeHtml(profile.name || exercise.name) + '" across your library</small></summary><div class="shared-rules-grid">' +
       '<section class="rule-phase rule-phase-up"><div class="rule-phase-heading"><span class="rule-phase-icon">↗</span><div><strong>Progress</strong><small>After successful sessions</small></div></div>' +
@@ -672,6 +672,7 @@ function savePlan() {
   if (!planEditing || !routine) return;
   if (!validIsoDate(routine.startDate)) { showToast('Choose a valid cycle date.', 'error'); return; }
   const before = clone(routine);
+  const originalBackup = planBackup ? clone(planBackup) : null;
   routine.name = routine.name.trim() || 'Untitled plan';
   routine.days.forEach((day, index) => { day.name = day.name.trim() || 'Day ' + (index + 1); });
   planEditing = false; planBackup = null;
@@ -680,7 +681,7 @@ function savePlan() {
   saveData().then(() => showToast('Plan saved to Google Drive.')).catch(() => {
     const currentIndex = appData.routines.findIndex((item) => item.id === before.id);
     if (currentIndex >= 0) appData.routines[currentIndex] = before;
-    planEditing = true; planBackup = null;
+    planEditing = true; planBackup = originalBackup;
     renderAll();
     showToast('Drive sync failed. Your Plan changes are back in edit mode.', 'error');
   });
