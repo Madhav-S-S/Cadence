@@ -35,7 +35,7 @@ function normalizeExerciseKey(name) {
   return String(name || '').trim().toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'unnamed-exercise';
 }
 function defaultRules() {
-  return { successThreshold: 3, incSets: 0, incReps: 2, partialThreshold: 2, decSets: 1, decReps: 2 };
+  return { successThreshold: 2, incReps: 5, partialThreshold: 2, decReps: 5 };
 }
 function defaultExerciseProfile(name) {
   return {
@@ -56,7 +56,7 @@ function normalizeData(raw) {
   data.workouts = Array.isArray(data.workouts) ? data.workouts : [];
   data.exerciseProfiles = data.exerciseProfiles && typeof data.exerciseProfiles === 'object' ? data.exerciseProfiles : {};
   data.logs = data.logs && typeof data.logs === 'object' ? data.logs : {};
-  let migrated = Number(data.schemaVersion || 1) < 4;
+  let migrated = Number(data.schemaVersion || 1) < 5;
   const workoutMap = new Map(data.workouts.filter(Boolean).map((workout) => [workout.id, workout]));
 
   data.routines.forEach((routine) => {
@@ -143,6 +143,12 @@ function normalizeData(raw) {
         const profile = data.exerciseProfiles[exercise.exerciseKey];
         profile.name = profile.name || exercise.name;
         profile.rules = Object.assign(defaultRules(), profile.rules || {});
+        delete profile.rules.incSets;
+        delete profile.rules.decSets;
+        profile.rules.successThreshold = Math.max(1, Number(profile.rules.successThreshold || 2));
+        profile.rules.partialThreshold = Math.max(1, Number(profile.rules.partialThreshold || 2));
+        profile.rules.incReps = Math.max(0, Number(profile.rules.incReps ?? 5));
+        profile.rules.decReps = Math.max(0, Number(profile.rules.decReps ?? 5));
         profile.progress = Object.assign({ successStreak: 0, partialStreak: 0, totalFull: 0, totalPartial: 0, lastOutcome: null }, profile.progress || {});
       }
       delete exercise.rules;
@@ -191,7 +197,7 @@ function normalizeData(raw) {
   });
 
   data.activeRoutineId = data.activeRoutineId || (data.routines[0] && data.routines[0].id) || null;
-  data.schemaVersion = 4;
+  data.schemaVersion = 5;
   return { data: data, migrated: migrated };
 }
 
@@ -421,20 +427,23 @@ function renderWorkouts() {
     const rules = Object.assign(defaultRules(), profile.rules || {});
     const sets = exercise.sets.map((set, setIndex) => '<div class="workout-set-edit"><span>SET ' + (setIndex + 1) + '</span><input type="number" min="1" max="999" data-workout-set-reps="' + set.id + '" value="' + Number(set.reps) + '" aria-label="Set ' + (setIndex + 1) + ' reps"><button type="button" class="icon-button" data-action="workout-set-move" data-exercise-id="' + exercise.id + '" data-id="' + set.id + '" data-direction="-1" ' + (setIndex === 0 ? 'disabled' : '') + '>↑</button><button type="button" class="icon-button" data-action="workout-set-move" data-exercise-id="' + exercise.id + '" data-id="' + set.id + '" data-direction="1" ' + (setIndex === exercise.sets.length - 1 ? 'disabled' : '') + '>↓</button><button type="button" class="icon-button danger" data-action="workout-set-remove" data-exercise-id="' + exercise.id + '" data-id="' + set.id + '">×</button></div>').join('');
     return '<section class="workout-exercise-editor"><div class="workout-exercise-head"><span class="exercise-ordinal">' + String(index + 1).padStart(2, '0') + '</span><input class="exercise-editor-name" data-workout-exercise-name="' + exercise.id + '" value="' + escapeHtml(exercise.name) + '" aria-label="Exercise name"><div class="tree-actions">' + moveButtons('workout-exercise-move', exercise.id, index, workoutDraft.exercises.length, '') + '<button type="button" class="icon-button danger" title="Remove exercise" data-action="workout-exercise-remove" data-id="' + exercise.id + '">×</button></div></div><div class="workout-sets-editor">' + sets + '<button type="button" class="btn btn-quiet btn-xs" data-action="workout-set-add" data-id="' + exercise.id + '">＋ Add set</button></div>' +
-      '<details class="shared-rules"><summary><span>Shared progression rules</span><small>Applies to every "' + escapeHtml(profile.name || exercise.name) + '" in your library</small></summary><div class="shared-rules-grid">' +
-      ruleField(key, 'successThreshold', 'Full sessions to progress', rules.successThreshold) +
-      ruleField(key, 'incSets', 'Add sets', rules.incSets) +
-      ruleField(key, 'incReps', 'Add reps per set', rules.incReps) +
-      ruleField(key, 'partialThreshold', 'Consecutive partials to deload', rules.partialThreshold) +
-      ruleField(key, 'decSets', 'Remove sets', rules.decSets) +
-      ruleField(key, 'decReps', 'Remove reps per set', rules.decReps) +
-      '</div><p class="shared-rules-note">Progress is tracked across every workout and Day, not reset when the calendar moves on.</p></details></section>';
+      '<details class="shared-rules" open><summary><span>Shared progression</span><small>One rule set for every "' + escapeHtml(profile.name || exercise.name) + '" across your library</small></summary><div class="shared-rules-grid">' +
+      '<section class="rule-phase rule-phase-up"><div class="rule-phase-heading"><span class="rule-phase-icon">↗</span><div><strong>Progress</strong><small>After successful sessions</small></div></div>' +
+      ruleField(key, 'successThreshold', 'Sessions in a row', rules.successThreshold, 'sessions') +
+      ruleField(key, 'incReps', 'Add to every set', rules.incReps, 'reps') +
+      '<p class="rule-phase-result">Every existing set increases by the selected reps.</p></section>' +
+      '<section class="rule-phase rule-phase-down"><div class="rule-phase-heading"><span class="rule-phase-icon">↘</span><div><strong>Deload</strong><small>After consecutive partial sessions</small></div></div>' +
+      ruleField(key, 'partialThreshold', 'Partial sessions in a row', rules.partialThreshold, 'sessions') +
+      ruleField(key, 'decReps', 'Remove from every set', rules.decReps, 'reps') +
+      '<p class="rule-phase-result">Every existing set decreases by the selected reps, with a minimum of 1.</p></section>' +
+      '</div><p class="shared-rules-note">The streak and rep changes are shared across all workouts and Plans containing this exercise.</p></details></section>';
   }).join('');
   editor.innerHTML = '<form id="workout-editor-form" class="workout-editor-form"><div class="editor-topline"><div><p class="eyebrow">' + (workoutDraftOriginalId ? 'EDIT LIBRARY WORKOUT' : 'NEW LIBRARY WORKOUT') + '</p><h2>' + (workoutDraftOriginalId ? 'Configure workout' : 'Create workout') + '</h2></div><div class="editor-actions"><button type="button" class="btn btn-subtle" data-action="workout-cancel">Cancel</button><button type="submit" class="btn btn-primary">' + (workoutDraftOriginalId ? 'Save changes' : 'Save workout') + '</button></div></div><label class="field-label">Workout name<input class="field-control" data-workout-field="name" value="' + escapeHtml(workoutDraft.name) + '" placeholder="e.g. Upper Body Strength" required></label><label class="field-label">Description <span class="muted">(optional)</span><textarea class="field-control" data-workout-field="description" rows="2" placeholder="A short note about this session">' + escapeHtml(workoutDraft.description || '') + '</textarea></label><div class="editor-section-heading"><div><p class="eyebrow">EXERCISE SEQUENCE</p><h3>Build the workout</h3></div><span class="muted">' + workoutDraft.exercises.length + ' exercises</span></div><div class="workout-exercise-stack">' + (exercises || '<div class="empty-day compact-empty"><div><strong>No exercises added yet</strong><p>Add your first exercise to configure sets, reps and shared progression.</p></div></div>') + '</div><button type="button" class="btn btn-outline add-exercise-button" data-action="workout-exercise-add">＋ Add exercise</button><div class="editor-bottom-actions"><button type="button" class="btn btn-subtle" data-action="workout-cancel">Cancel</button><button type="submit" class="btn btn-primary">Save workout</button></div></form>';
 }
-function ruleField(key, field, label, value) {
+function ruleField(key, field, label, value, unit) {
   const minimum = field === 'successThreshold' || field === 'partialThreshold' ? 1 : 0;
-  return '<label>' + escapeHtml(label) + '<input type="number" min="' + minimum + '" max="50" data-profile-field="' + field + '" data-exercise-key="' + escapeHtml(key) + '" value="' + Math.max(minimum, Number(value)) + '"></label>';
+  const safeValue = Math.max(minimum, Number(value));
+  return '<label class="rule-field"><span>' + escapeHtml(label) + '</span><div class="rule-number-control"><input type="number" min="' + minimum + '" max="50" step="1" inputmode="numeric" data-profile-field="' + field + '" data-exercise-key="' + escapeHtml(key) + '" value="' + safeValue + '"><small>' + escapeHtml(unit || '') + '</small></div></label>';
 }
 function startWorkoutEditor(workoutId) {
   if (workoutDraft) {
@@ -445,6 +454,11 @@ function startWorkoutEditor(workoutId) {
   workoutDraft = existing ? clone(existing) : { id: uid('workout'), name: '', description: '', exercises: [] };
   workoutDraftOriginalId = existing ? existing.id : null;
   workoutProfilesDraft = clone(appData.exerciseProfiles);
+  Object.values(workoutProfilesDraft).forEach((profile) => {
+    profile.rules = Object.assign(defaultRules(), profile.rules || {});
+    delete profile.rules.incSets;
+    delete profile.rules.decSets;
+  });
   workoutCommitBackup = null;
   showView('workouts');
   renderWorkouts();
@@ -502,7 +516,7 @@ async function saveWorkoutDraft(event) {
     profile.rules = Object.assign(defaultRules(), profile.rules || {});
     profile.rules.successThreshold = Math.max(1, Math.min(50, Number(profile.rules.successThreshold) || 1));
     profile.rules.partialThreshold = Math.max(1, Math.min(50, Number(profile.rules.partialThreshold) || 1));
-    ['incSets', 'incReps', 'decSets', 'decReps'].forEach((field) => {
+    ['incReps', 'decReps'].forEach((field) => {
       profile.rules[field] = Math.max(0, Math.min(50, Number(profile.rules[field]) || 0));
     });
     profile.progress = Object.assign({ successStreak: 0, partialStreak: 0, totalFull: 0, totalPartial: 0, lastOutcome: null }, profile.progress || {});
@@ -691,7 +705,8 @@ function handleWorkoutAction(button) {
   }
   if (action === 'workout-cancel') { cancelWorkoutEditor(); return; }
   if (!workoutDraft) return;
-  const exercise = workoutDraft.exercises.find((item) => item.id === button.dataset.exerciseId || item.id === id);
+  if (action === 'workout-set-move') return moveWorkoutSet(button);
+  const exercise = workoutDraft.exercises.find((item) => item.id === (button.dataset.exerciseId || id));
   if (action === 'workout-exercise-add') workoutDraft.exercises.push({ id: uid('exercise'), name: 'New exercise', exerciseKey: normalizeExerciseKey('New exercise'), sets: [{ id: uid('set'), reps: 10 }, { id: uid('set'), reps: 10 }, { id: uid('set'), reps: 10 }] });
   else if (action === 'workout-exercise-remove') workoutDraft.exercises = workoutDraft.exercises.filter((item) => item.id !== id);
   else if (action === 'workout-exercise-move') moveItem(workoutDraft.exercises, id, Number(button.dataset.direction));
@@ -699,7 +714,20 @@ function handleWorkoutAction(button) {
     const last = exercise.sets[exercise.sets.length - 1];
     exercise.sets.push({ id: uid('set'), reps: last ? last.reps : 10 });
   } else if (action === 'workout-set-remove' && exercise) exercise.sets = exercise.sets.filter((set) => set.id !== id);
-  else if (action === 'workout-set-move' && exercise) moveItem(exercise.sets, id, Number(button.dataset.direction));
+  renderWorkouts();
+}
+function moveWorkoutSet(button) {
+  if (!workoutDraft) return;
+  const exerciseId = button.getAttribute('data-exercise-id');
+  const setId = button.getAttribute('data-id');
+  const direction = Number(button.getAttribute('data-direction'));
+  const exercise = workoutDraft.exercises.find((item) => item.id === exerciseId);
+  if (!exercise || !Array.isArray(exercise.sets)) return;
+  const index = exercise.sets.findIndex((set) => set.id === setId);
+  const target = index + direction;
+  if (index < 0 || !Number.isInteger(direction) || Math.abs(direction) !== 1 || target < 0 || target >= exercise.sets.length) return;
+  const [set] = exercise.sets.splice(index, 1);
+  exercise.sets.splice(target, 0, set);
   renderWorkouts();
 }
 function deleteWorkoutFromLibrary(id) {
@@ -740,20 +768,15 @@ function openWorkoutLog(workoutId, iso, routineId) {
   renderWorkoutLog(workout, iso, routine);
 }
 function adjustAllWorkoutCopies(exerciseKey, direction, rules) {
+  const amount = Math.max(0, Number(direction === 'up' ? rules.incReps : rules.decReps) || 0);
+  if (!amount) return;
   appData.workouts.forEach((workout) => {
     workout.exercises.forEach((exercise) => {
       if (exercise.exerciseKey !== exerciseKey) return;
-      if (direction === 'up') {
-        exercise.sets.forEach((set) => { set.reps += Number(rules.incReps || 0); });
-        for (let i = 0; i < Number(rules.incSets || 0); i++) {
-          const last = exercise.sets[exercise.sets.length - 1];
-          exercise.sets.push({ id: uid('set'), reps: last ? last.reps : 10 });
-        }
-      } else {
-        const remove = Math.min(Number(rules.decSets || 0), Math.max(0, exercise.sets.length - 1));
-        if (remove) exercise.sets.splice(-remove, remove);
-        exercise.sets.forEach((set) => { set.reps = Math.max(1, set.reps - Number(rules.decReps || 0)); });
-      }
+      // Apply the rep adjustment to every existing set in every library copy.
+      exercise.sets.forEach((set) => {
+        set.reps = Math.max(1, Number(set.reps || 1) + (direction === 'up' ? amount : -amount));
+      });
     });
   });
 }
