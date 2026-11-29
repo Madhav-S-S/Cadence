@@ -914,6 +914,9 @@ function handleDocumentClick(event) {
   if (log) { openWorkoutLog(log.dataset.logWorkout, log.dataset.logDate, log.dataset.logRoutine); return; }
   const calendar = target.closest('[data-calendar-date]');
   if (calendar) { selectedCalendarISO = calendar.dataset.calendarDate; renderCalendar(); return; }
+  // Handle set movement directly so it cannot be swallowed by other workout actions.
+  const setMoveButton = target.closest('button[data-action="workout-set-move"]');
+  if (setMoveButton) { event.preventDefault(); moveWorkoutSet(setMoveButton); return; }
   const button = target.closest('[data-action]');
   if (!button) {
     if (target.closest('[data-dialog-go-workouts]')) { closeDialog(); showView('workouts'); return; }
