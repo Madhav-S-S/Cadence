@@ -33,7 +33,7 @@ Workout templates are referenced by ID from Plan Days. Editing a library workout
 
 ## Shared exercise progression
 
-Exercises with the same normalized name share one progression profile across all workouts and Plans. A partial result increments the shared consecutive-partial streak; a full result resets it. When the configured partial threshold is reached, the set/reps deload is applied to every workout template containing that exercise. Full-completion progression is tracked similarly, with its own threshold. Rules and streaks live on the shared exercise profile rather than on a Day.
+Exercises with the same normalized name share one progression profile across all workouts and Plans. The default rules progress by **+5 reps on every existing set after 2 consecutive full sessions** and deload by **−5 reps on every existing set after 2 consecutive partial sessions** (never below 1 rep). These changes apply to every library workout containing that exercise; progression never adds or removes sets. Rules and streaks live on the shared exercise profile, not on an individual Day.
 
 Changes to workout templates and Plans are saved through their respective Save buttons. Adding a set or changing the editor draft does not immediately sync to Drive.
 
