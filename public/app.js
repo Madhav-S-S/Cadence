@@ -197,7 +197,8 @@ function getWorkout(workoutId) {
   return appData && appData.workouts.find((workout) => workout.id === workoutId) || null;
 }
 function findWorkout(routine, workoutId) {
-  return routine && routine.days.some((day) => day.workouts.includes(workoutId)) ? getWorkout(workoutId) : getWorkout(workoutId);
+  if (!routine || !routine.days.some((day) => day.workouts.includes(workoutId))) return null;
+  return getWorkout(workoutId);
 }
 function getDayForDate(routine, iso) {
   if (!routine || !routine.days.length) return null;
@@ -426,7 +427,10 @@ function ruleField(key, field, label, value) {
   return '<label>' + escapeHtml(label) + '<input type="number" min="0" max="50" data-profile-field="' + field + '" data-exercise-key="' + escapeHtml(key) + '" value="' + Number(value) + '"></label>';
 }
 function startWorkoutEditor(workoutId) {
-  if (workoutDraft && !confirmDiscardWorkout()) return;
+  if (workoutDraft) {
+    showToast('Save or cancel the open workout draft before starting another.', 'error');
+    return;
+  }
   const existing = workoutId ? getWorkout(workoutId) : null;
   workoutDraft = existing ? clone(existing) : { id: uid('workout'), name: '', description: '', exercises: [] };
   workoutDraftOriginalId = existing ? existing.id : null;
@@ -435,9 +439,6 @@ function startWorkoutEditor(workoutId) {
   renderWorkouts();
   const nameInput = $('workout-editor') && $('workout-editor').querySelector('[data-workout-field="name"]');
   if (nameInput) nameInput.focus();
-}
-function confirmDiscardWorkout() {
-  return false;
 }
 function cancelWorkoutEditor() {
   workoutDraft = null;
@@ -618,6 +619,7 @@ function handlePlanAction(button) {
 
 function handleWorkoutAction(button) {
   const action = button.dataset.action, id = button.dataset.id;
+  if (action === 'workout-delete') return deleteWorkoutFromLibrary(id);
   if (action === 'workout-new') return startWorkoutEditor();
   if (action === 'workout-edit') {
     if (workoutDraft) { showToast('Save or cancel the open workout draft first.', 'error'); return; }
@@ -773,7 +775,6 @@ function handleDocumentClick(event) {
   const action = button.dataset.action;
   if (action.startsWith('plan-')) return handlePlanAction(button);
   if (action.startsWith('workout-')) return handleWorkoutAction(button);
-  if (action === 'workout-delete') return deleteWorkoutFromLibrary(button.dataset.id);
 }
 document.querySelectorAll('.tab-btn').forEach((button) => button.addEventListener('click', () => switchOrConfirm(button.dataset.view)));
 document.addEventListener('click', handleDocumentClick);
