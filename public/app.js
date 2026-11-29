@@ -96,7 +96,10 @@ function normalizeData(raw) {
       });
     });
 
-    if (!routine.startDate || !/^\d{4}-\d{2}-\d{2}$/.test(routine.startDate)) {
+    const startDateValid = /^\d{4}-\d{2}-\d{2}$/.test(routine.startDate || '') &&
+      !Number.isNaN(fromIso(routine.startDate).getTime()) &&
+      toIsoDate(fromIso(routine.startDate)) === routine.startDate;
+    if (!startDateValid) {
       routine.startDate = toIsoDate(new Date());
       migrated = true;
     }
@@ -538,7 +541,9 @@ async function saveRoutine() {
   const routine = getRoutine();
   if (!routine) return;
   routine.name = routine.name.trim() || 'Untitled routine';
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(routine.startDate || '') || Number.isNaN(fromIso(routine.startDate).getTime())) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(routine.startDate || '') ||
+      Number.isNaN(fromIso(routine.startDate).getTime()) ||
+      toIsoDate(fromIso(routine.startDate)) !== routine.startDate) {
     showToast('Choose a valid cycle start date before saving.', 'error');
     return;
   }
