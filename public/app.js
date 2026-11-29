@@ -44,7 +44,7 @@ function normalizeData(raw) {
   const data = raw && typeof raw === 'object' ? raw : {};
   data.routines = Array.isArray(data.routines) ? data.routines : [];
   data.logs = data.logs && typeof data.logs === 'object' ? data.logs : {};
-  let migrated = Number(data.schemaVersion || 1) < 2;
+  let migrated = Number(data.schemaVersion || 1) < 3;
 
   data.routines.forEach((routine) => {
     routine.id = routine.id || uid('routine');
@@ -102,31 +102,40 @@ function normalizeData(raw) {
     }
   });
 
-  // Convert the original one-workout-per-date log format without discarding history.
+  // Normalize legacy logs into a per-routine structure. This keeps logs from
+  // separate routine profiles independent even when they share the same date.
   Object.entries(data.logs).forEach(([iso, entry]) => {
-    if (!entry || typeof entry !== 'object' || entry.workouts) return;
-    if (!entry.workoutId) return;
-    const owner = data.routines.find((routine) =>
-      routine.days.some((day) => day.workouts.some((workout) => workout.id === entry.workoutId))
-    );
-    const day = owner && owner.days.find((item) => item.workouts.some((workout) => workout.id === entry.workoutId));
-    data.logs[iso] = {
-      routineId: owner ? owner.id : data.activeRoutineId,
-      dayId: day ? day.id : null,
-      workouts: {
+    if (!entry || typeof entry !== 'object' || entry.routines) return;
+
+    let routineId = entry.routineId || (data.routines[0] && data.routines[0].id) || 'legacy';
+    let dayId = entry.dayId || null;
+    let workouts = entry.workouts && typeof entry.workouts === 'object' ? entry.workouts : null;
+
+    if (entry.workoutId) {
+      const owner = data.routines.find((routine) =>
+        routine.days.some((day) => day.workouts.some((workout) => workout.id === entry.workoutId))
+      );
+      const day = owner && owner.days.find((item) => item.workouts.some((workout) => workout.id === entry.workoutId));
+      if (owner) routineId = owner.id;
+      if (day) dayId = day.id;
+      workouts = {
         [entry.workoutId]: {
           status: entry.status === 'partial' ? 'partial' : 'complete',
           exerciseStatuses: entry.exerciseStatuses || {},
           notes: entry.notes || '',
           completedAt: entry.completedAt || iso
         }
-      }
-    };
-    migrated = true;
+      };
+    }
+
+    if (workouts) {
+      data.logs[iso] = { routines: { [routineId]: { dayId: dayId, workouts: workouts } } };
+      migrated = true;
+    }
   });
 
   data.activeRoutineId = data.activeRoutineId || (data.routines[0] && data.routines[0].id) || null;
-  data.schemaVersion = 2;
+  data.schemaVersion = 3;
   return { data: data, migrated: migrated };
 }
 
@@ -163,16 +172,22 @@ function getDayForDate(routine, iso) {
 function getDayIndex(routine, day) {
   return routine ? routine.days.findIndex((item) => item.id === day.id) : -1;
 }
-function getWorkoutLog(iso, workoutId) {
-  const entry = appData.logs[iso];
-  return entry && entry.workouts ? entry.workouts[workoutId] || null : null;
+function getRoutineLog(iso, routineId) {
+  const dateLog = appData.logs[iso];
+  if (!dateLog) return null;
+  if (dateLog.routines) return dateLog.routines[routineId] || null;
+  return dateLog.routineId === routineId ? dateLog : null;
 }
-function countCompleted(iso, day) {
-  if (!day) return { done: 0, total: 0, partial: 0 };
+function getWorkoutLog(iso, routineId, workoutId) {
+  const routineLog = getRoutineLog(iso, routineId);
+  return routineLog && routineLog.workouts ? routineLog.workouts[workoutId] || null : null;
+}
+function countCompleted(iso, day, routine) {
+  if (!day || !routine) return { done: 0, total: 0, partial: 0 };
   let done = 0;
   let partial = 0;
   day.workouts.forEach((workout) => {
-    const log = getWorkoutLog(iso, workout.id);
+    const log = getWorkoutLog(iso, routine.id, workout.id);
     if (log) {
       done += 1;
       if (log.status === 'partial') partial += 1;
@@ -182,12 +197,16 @@ function countCompleted(iso, day) {
 }
 function ensureDateLog(iso, routine, day) {
   if (!appData.logs[iso] || typeof appData.logs[iso] !== 'object') {
-    appData.logs[iso] = { routineId: routine.id, dayId: day ? day.id : null, workouts: {} };
+    appData.logs[iso] = { routines: {} };
   }
-  if (!appData.logs[iso].workouts) appData.logs[iso].workouts = {};
-  appData.logs[iso].routineId = routine.id;
-  appData.logs[iso].dayId = day ? day.id : null;
-  return appData.logs[iso];
+  const dateLog = appData.logs[iso];
+  if (!dateLog.routines) dateLog.routines = {};
+  if (!dateLog.routines[routine.id]) {
+    dateLog.routines[routine.id] = { dayId: day ? day.id : null, workouts: {} };
+  }
+  dateLog.routines[routine.id].dayId = day ? day.id : null;
+  if (!dateLog.routines[routine.id].workouts) dateLog.routines[routine.id].workouts = {};
+  return dateLog.routines[routine.id];
 }
 
 function setSyncStatus(status, kind) {
@@ -262,7 +281,7 @@ function renderDashboard() {
   }
 
   const day = getDayForDate(routine, today);
-  const counts = countCompleted(today, day);
+  const counts = countCompleted(today, day, routine);
   const percent = counts.total ? Math.round((counts.done / counts.total) * 100) : 0;
   const dayIndex = getDayIndex(routine, day) + 1;
   const workoutCards = day && day.workouts.length
@@ -282,7 +301,7 @@ function renderDashboard() {
 }
 
 function workoutCard(workout, iso, canLog) {
-  const log = getWorkoutLog(iso, workout.id);
+  const log = getWorkoutLog(iso, routineId || selectedRoutineId, workout.id);
   const count = workout.exercises.length;
   const sets = workout.exercises.reduce((sum, exercise) => sum + exercise.sets.length, 0);
   const exerciseList = workout.exercises.slice(0, 4).map((exercise) =>
@@ -312,7 +331,7 @@ function renderCalendar() {
   for (let date = 1; date <= daysInMonth; date++) {
     const iso = year + '-' + String(month + 1).padStart(2, '0') + '-' + String(date).padStart(2, '0');
     const day = routine ? getDayForDate(routine, iso) : null;
-    const counts = countCompleted(iso, day);
+    const counts = countCompleted(iso, day, routine);
     const today = iso === toIsoDate(new Date());
     const selected = iso === selectedCalendarISO;
     const complete = counts.total > 0 && counts.done === counts.total;
@@ -403,7 +422,7 @@ function renderRoutine() {
         const rules = exercise.rules || defaultRules();
         const sets = exercise.sets.map((set, setIndex) =>
           routineEditing
-            ? '<label class="set-edit">S' + (setIndex + 1) + '<input type="number" min="1" max="999" value="' + Number(set.reps) + '" data-set-reps="' + escapeHtml(set.id) + '" data-exercise-id="' + escapeHtml(exercise.id) + '"><span>reps</span>' + reorderButtons('set', set.id, setIndex, exercise.sets.length, day.id, workout.id, exercise.id) + '</label>'
+            ? '<div class="set-edit"><span>S' + (setIndex + 1) + '</span><input type="number" min="1" max="999" value="' + Number(set.reps) + '" data-set-reps="' + escapeHtml(set.id) + '" data-exercise-id="' + escapeHtml(exercise.id) + '"><span>reps</span>' + reorderButtons('set', set.id, setIndex, exercise.sets.length, day.id, workout.id, exercise.id) + '<button class="icon-button danger" title="Remove set" data-action="remove-set" data-day-id="' + day.id + '" data-workout-id="' + workout.id + '" data-exercise-id="' + exercise.id + '" data-id="' + set.id + '">×</button></div>'
             : '<span class="set-static"><small>' + (setIndex + 1) + '</small>' + Number(set.reps) + '<em>reps</em></span>'
         ).join('');
         return '<div class="exercise-row"><div class="exercise-identity"><span class="exercise-ordinal">' + String(exerciseIndex + 1).padStart(2, '0') + '</span><div>' +
@@ -413,6 +432,7 @@ function renderRoutine() {
           '<small>Streak ' + Number(exercise.successStreak || 0) + '/' + Number(rules.successThreshold || 3) + '</small></div></div>' +
           '<div class="exercise-sets">' + (sets || '<span class="muted">No sets</span>') + '</div>' +
           (routineEditing ? '<div class="tree-actions">' + reorderButtons('exercise', exercise.id, exerciseIndex, workout.exercises.length, day.id, workout.id, exercise.id) +
+            '<button class="btn btn-quiet btn-xs" data-action="add-set" data-day-id="' + day.id + '" data-workout-id="' + workout.id + '" data-exercise-id="' + exercise.id + '">+ Set</button>' +
             '<button class="icon-button" title="Progression rules" data-action="edit-rules" data-id="' + exercise.id + '">⚙</button>' +
             '<button class="icon-button danger" title="Remove exercise" data-action="remove-exercise" data-day-id="' + day.id + '" data-workout-id="' + workout.id + '" data-id="' + exercise.id + '">×</button></div>' : '') +
           '</div>';
@@ -461,18 +481,21 @@ function renderActivity() {
   const host = $('activity-list');
   if (!host) return;
   const entries = [];
-  Object.entries(appData.logs || {}).forEach(([iso, entry]) => {
-    if (!entry || !entry.workouts) return;
-    Object.entries(entry.workouts).forEach(([workoutId, log]) => {
-      const routine = appData.routines.find((item) => item.id === entry.routineId) || getRoutine();
-      const workout = findWorkout(routine, workoutId);
-      entries.push({
-        iso: iso,
-        workoutName: workout ? workout.name : 'Workout',
-        routineName: routine ? routine.name : 'Routine',
-        status: log.status || 'complete',
-        notes: log.notes || '',
-        completedAt: log.completedAt || iso
+  Object.entries(appData.logs || {}).forEach(([iso, dateLog]) => {
+    if (!dateLog || typeof dateLog !== 'object') return;
+    const routineLogs = dateLog.routines || (dateLog.routineId ? { [dateLog.routineId]: dateLog } : {});
+    Object.entries(routineLogs).forEach(([routineId, routineLog]) => {
+      const routine = appData.routines.find((item) => item.id === routineId) || null;
+      Object.entries((routineLog && routineLog.workouts) || {}).forEach(([workoutId, log]) => {
+        const workout = findWorkout(routine, workoutId);
+        entries.push({
+          iso: iso,
+          workoutName: workout ? workout.name : 'Workout',
+          routineName: routine ? routine.name : 'Routine',
+          status: log.status || 'complete',
+          notes: log.notes || '',
+          completedAt: log.completedAt || iso
+        });
       });
     });
   });
@@ -590,6 +613,8 @@ function handleTreeAction(button) {
   } else if (action === 'add-set' && exercise) {
     const last = exercise.sets[exercise.sets.length - 1];
     exercise.sets.push({ id: uid('set'), reps: last ? last.reps : 10 });
+  } else if (action === 'remove-set' && exercise) {
+    exercise.sets = exercise.sets.filter((item) => item.id !== button.dataset.id);
   } else if (action === 'remove-day') {
     if (!confirm('Remove this day and all its workouts?')) return;
     routine.days = routine.days.filter((item) => item.id !== button.dataset.id);
@@ -692,7 +717,7 @@ async function submitWorkoutLog(event) {
   const routine = appData.routines.find((item) => item.id === loggingContext.routineId);
   const workout = findWorkout(routine, loggingContext.workoutId);
   if (!routine || !workout) return;
-  const previous = getWorkoutLog(loggingContext.iso, loggingContext.workoutId);
+  const previous = getWorkoutLog(loggingContext.iso, routine.id, loggingContext.workoutId);
   if (previous && !confirm('This workout already has a log. Update it without applying progression a second time?')) return;
 
   const statuses = {};
