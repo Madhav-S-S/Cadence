@@ -31,7 +31,7 @@ function getOAuthClient() {
 }
 
 const DEFAULT_DATA = {
-  schemaVersion: 4,
+  schemaVersion: 5,
   workouts: [
     {
       id: 'w-1',
@@ -123,29 +123,54 @@ async function getDriveClient(req) {
   return google.drive({ version: 'v3', auth: oauth2Client });
 }
 
-async function findOrCreateDataFile(drive) {
-  const listResponse = await drive.files.list({
-    q: "name = '" + DRIVE_FILE_NAME.replace(/'/g, "\\'") + "' and trashed = false",
-    fields: 'files(id, name, modifiedTime)',
-    spaces: 'drive',
-    pageSize: 10,
-    orderBy: 'modifiedTime desc'
-  });
-  if (listResponse.data.files && listResponse.data.files.length) return listResponse.data.files[0].id;
+// Avoid a Drive file-list request on every save. The file ID is stable for the
+// lifetime of the server process and is cached per signed-in Google account.
+const driveFileIdCache = new Map();
+const driveFileIdPending = new Map();
+function getDriveOwnerKey(req) {
+  return String((req.session && req.session.user && req.session.user.email) || 'default').trim().toLowerCase();
+}
+async function findOrCreateDataFile(drive, ownerKey) {
+  const key = ownerKey || 'default';
+  if (driveFileIdCache.has(key)) return driveFileIdCache.get(key);
+  if (driveFileIdPending.has(key)) return driveFileIdPending.get(key);
 
-  const createResponse = await drive.files.create({
-    requestBody: { name: DRIVE_FILE_NAME, mimeType: 'application/json' },
-    media: { mimeType: 'application/json', body: JSON.stringify(DEFAULT_DATA, null, 2) },
-    fields: 'id'
-  });
-  return createResponse.data.id;
+  const pending = (async () => {
+    const listResponse = await drive.files.list({
+      q: "name = '" + DRIVE_FILE_NAME.replace(/'/g, "\\'") + "' and trashed = false",
+      fields: 'files(id, name, modifiedTime)',
+      spaces: 'drive',
+      pageSize: 10,
+      orderBy: 'modifiedTime desc'
+    });
+    if (listResponse.data.files && listResponse.data.files.length) {
+      const foundId = listResponse.data.files[0].id;
+      driveFileIdCache.set(key, foundId);
+      return foundId;
+    }
+
+    const createResponse = await drive.files.create({
+      requestBody: { name: DRIVE_FILE_NAME, mimeType: 'application/json' },
+      media: { mimeType: 'application/json', body: JSON.stringify(DEFAULT_DATA, null, 2) },
+      fields: 'id'
+    });
+    driveFileIdCache.set(key, createResponse.data.id);
+    return createResponse.data.id;
+  })();
+
+  driveFileIdPending.set(key, pending);
+  try {
+    return await pending;
+  } finally {
+    driveFileIdPending.delete(key);
+  }
 }
 
 app.get('/api/data', async (req, res) => {
   if (!req.session || !req.session.tokens) return res.status(401).json({ error: 'Not authenticated' });
   try {
     const drive = await getDriveClient(req);
-    const fileId = await findOrCreateDataFile(drive);
+    const fileId = await findOrCreateDataFile(drive, getDriveOwnerKey(req));
     const fileResponse = await drive.files.get({ fileId, alt: 'media' });
     res.set('Cache-Control', 'no-store');
     res.json({ fileId: fileId, data: fileResponse.data || DEFAULT_DATA });
