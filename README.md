@@ -5,26 +5,26 @@ Cadence is a personal workout planner with routine profiles, calendar-led day ro
 ## Start Cadence with one click
 
 ### Windows
-Double-click **\`Cadence.bat\`** in the project folder. It checks Node.js, installs dependencies on the first run, starts the server, waits until it is ready, and opens Cadence in your browser.
+Double-click **Cadence.bat** in the project folder. It checks Node.js, installs dependencies on the first run, starts the server, waits until it is ready, and opens Cadence in your browser.
 
 ### macOS / Linux
-Run **\`bash Cadence.sh\`** from the project folder. It starts the server in the background and opens your browser when available.
+Run **bash Cadence.sh** from the project folder. It starts the server in the background and opens your browser when available.
 
 ### Android / Termux
-Run **\`bash Cadence.sh\`** from the Cadence directory. It uses Termux's URL opener when available.
+Run **bash Cadence.sh** from the Cadence directory. It uses Termux's URL opener when available.
 
 The local address is **http://localhost:3005**. If Cadence is already running, the launcher simply opens the existing instance.
 
 ## First-time Google sign-in setup
 
-The launcher creates \`.env\` from \`.env.example\` if it does not exist. Make sure \`.env\` contains your Google OAuth credentials:
+The launcher creates .env from .env.example if it does not exist. Make sure .env contains your Google OAuth credentials:
 
-- \`GOOGLE_CLIENT_ID\`
-- \`GOOGLE_CLIENT_SECRET\`
-- \`GOOGLE_REDIRECT_URI\` (for local use, \`http://localhost:3005/auth/google/callback\`)
-- \`SESSION_SECRET\` (a long random value)
+- GOOGLE_CLIENT_ID
+- GOOGLE_CLIENT_SECRET
+- GOOGLE_REDIRECT_URI (for local use, http://localhost:3005/auth/google/callback)
+- SESSION_SECRET (a long random value)
 
-The redirect URI must also be registered in the Google OAuth client. Keep \`.env\` private; it is ignored by Git.
+The redirect URI must also be registered in the Google OAuth client. Keep .env private; it is ignored by Git.
 
 ## How routine days work
 
