@@ -403,6 +403,7 @@ body {
 .tree-workout { background: rgba(10,12,17,.27); }
 .exercise-row { border-color: rgba(255,255,255,.065); }
 .add-inline { color: #86efac; }
+.date-chip-dot { background: #22c55e; box-shadow: 0 0 12px rgba(34,197,94,.65); }
 .sync-ok { color: #86efac; background: rgba(34,197,94,.10); border-color: rgba(34,197,94,.24); }
 .sync-busy { color: #d8b4fe; background: rgba(168,85,247,.10); }
 .sync-error { color: #fca5a5; background: rgba(239,68,68,.10); }
