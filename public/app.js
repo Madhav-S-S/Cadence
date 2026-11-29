@@ -488,6 +488,15 @@ async function saveWorkoutDraft(event) {
     if (!workoutProfilesDraft[key]) workoutProfilesDraft[key] = defaultExerciseProfile(exercise.name);
     workoutProfilesDraft[key].name = exercise.name;
   });
+  Object.values(workoutProfilesDraft).forEach((profile) => {
+    profile.rules = Object.assign(defaultRules(), profile.rules || {});
+    profile.rules.successThreshold = Math.max(1, Math.min(50, Number(profile.rules.successThreshold) || 1));
+    profile.rules.partialThreshold = Math.max(1, Math.min(50, Number(profile.rules.partialThreshold) || 1));
+    ['incSets', 'incReps', 'decSets', 'decReps'].forEach((field) => {
+      profile.rules[field] = Math.max(0, Math.min(50, Number(profile.rules[field]) || 0));
+    });
+    profile.progress = Object.assign({ successStreak: 0, partialStreak: 0, totalFull: 0, totalPartial: 0, lastOutcome: null }, profile.progress || {});
+  });
   if (!workoutCommitBackup) {
     workoutCommitBackup = { workouts: clone(appData.workouts), exerciseProfiles: clone(appData.exerciseProfiles) };
   }
@@ -633,6 +642,8 @@ function handlePlanAction(button) {
     confirmAction('Delete this Plan?', 'The Plan and its Day assignments will be removed. The workout library and existing activity history will be kept.', 'Delete Plan', async () => {
       const before = clone(appData.routines);
       const previousSelected = selectedRoutineId;
+      const previousEditing = planEditing;
+      const previousBackup = planBackup ? clone(planBackup) : null;
       const deletedId = routine.id;
       appData.routines = appData.routines.filter((item) => item.id !== deletedId);
       selectedRoutineId = appData.routines[0] ? appData.routines[0].id : null;
@@ -643,7 +654,7 @@ function handlePlanAction(button) {
       try { await saveData(); renderAll(); showView('plan'); showToast('Plan deleted.'); }
       catch (_) {
         appData.routines = before; selectedRoutineId = previousSelected; appData.activeRoutineId = previousSelected;
-        planEditing = true; planBackup = null; renderAll();
+        planEditing = previousEditing; planBackup = previousBackup; renderAll();
       }
     });
     return;
